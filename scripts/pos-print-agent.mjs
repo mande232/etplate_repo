@@ -70,7 +70,13 @@ const WINDOWS_PRINTER_NAME = process.env.WINDOWS_PRINTER_NAME || "XP-80C";
 const HEARTBEAT_MS = Number(process.env.PRINT_HEARTBEAT_MS || 30_000);
 /** Fast fallback poll; the API's live push wakes the worker immediately. */
 const POLL_MS = Number(process.env.PRINT_POLL_MS || 2_000);
-const WORKER_ID = process.env.PRINT_WORKER_ID || `${os.hostname()}-${process.pid}`;
+/** Slower safety poll while live push is connected (push already wakes the worker). */
+const IDLE_POLL_MS = Number(process.env.PRINT_IDLE_POLL_MS || 15_000);
+/** Longest wait between printer reconnect attempts during an outage. */
+const MAX_BACKOFF_MS = Number(process.env.PRINT_MAX_BACKOFF_MS || 30_000);
+const API_TIMEOUT_MS = Number(process.env.PRINT_API_TIMEOUT_MS || 15_000);
+// Stable across restarts so the audit log shows one worker per laptop.
+const WORKER_ID = process.env.PRINT_WORKER_ID || `${os.hostname()}-${GATEWAY_CODE}`;
 
 const STATE_DIR = path.join(
   process.env.APPDATA || process.env.HOME || os.tmpdir(),
@@ -141,9 +147,20 @@ function readBody(req) {
   });
 }
 
+/**
+ * Marks an error as "the printer was never reached": nothing printed, so the
+ * job can safely wait in the queue until the printer is back.
+ */
+function notPrinted(error) {
+  const wrapped = error instanceof Error ? error : new Error(String(error));
+  wrapped.notPrinted = true;
+  return wrapped;
+}
+
 function tcpPrint(host, port, payload) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let connected = false;
     const finish = (error) => {
       if (settled) return;
       settled = true;
@@ -152,10 +169,11 @@ function tcpPrint(host, port, payload) {
       } catch {
         /* ignore */
       }
-      if (error) reject(error);
+      if (error) reject(connected ? error : notPrinted(error));
       else resolve();
     };
     const socket = net.createConnection({ host, port }, () => {
+      connected = true;
       socket.write(payload, (error) => {
         if (error) {
           finish(error);
@@ -350,7 +368,11 @@ while ($true) {
         if (line === "OK") waiter.resolve();
         else {
           const message = line.startsWith("ERR:") ? line.slice(4) : line || "print worker error";
-          waiter.reject(new Error(message));
+          // Failing before WritePrinter means no bytes were sent.
+          const error = /OpenPrinter|StartDocPrinter|StartPagePrinter/.test(message)
+            ? notPrinted(message)
+            : new Error(message);
+          waiter.reject(error);
         }
       }
     });
@@ -374,7 +396,7 @@ while ($true) {
 }
 
 function windowsRawPrint(printerName, bytes) {
-  return ensurePrintWorker().then(
+  return ensurePrintWorker().catch((error) => Promise.reject(notPrinted(error))).then(
     () =>
       new Promise((resolve, reject) => {
         ensureStateDir();
@@ -386,11 +408,11 @@ function windowsRawPrint(printerName, bytes) {
           reject: (error) => {
             void listWindowsPrinters().then((names) => {
               const available = names.length ? names.join(", ") : "(none found)";
-              reject(
-                new Error(
-                  `${error.message}. Set WINDOWS_PRINTER_NAME in .env.local to an installed printer. Available: ${available}`,
-                ),
+              const wrapped = new Error(
+                `${error.message}. Set WINDOWS_PRINTER_NAME in .env.local to an installed printer. Available: ${available}`,
               );
+              wrapped.notPrinted = Boolean(error.notPrinted);
+              reject(wrapped);
             });
           },
           binPath,
@@ -511,7 +533,11 @@ function createApiClient() {
   }
 
   async function startSession(path, init) {
-    const res = await fetch(`${API_URL}${path}`, { method: "POST", ...init });
+    const res = await fetch(`${API_URL}${path}`, {
+      method: "POST",
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      ...init,
+    });
     if (!res.ok) return null;
     captureRefreshCookie(res);
     const session = await res.json();
@@ -547,6 +573,8 @@ function createApiClient() {
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        // A hung request must never stall the queue.
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
       });
     let res = await send();
     if (res.status === 401) {
@@ -565,16 +593,35 @@ function createApiClient() {
   return { signIn, token, request };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Signs in and binds the gateway, retrying until the network/API is reachable. */
+async function connectGateway(api) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const session = await api.signIn();
+      console.log(`[gateway] signed in as ${session.user?.email} (${session.user?.role})`);
+      const { gateway } = await api.request(
+        "GET",
+        `/print/gateways/${encodeURIComponent(GATEWAY_CODE)}`,
+      );
+      return gateway;
+    } catch (error) {
+      const delay = Math.min(2_000 * 2 ** attempt, 60_000);
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[gateway] cannot reach the API (${message}); retrying in ${delay / 1000}s`);
+      await sleep(delay);
+    }
+  }
+}
+
 async function runGatewayWorker() {
   processedIds = loadJsonSet(PROCESSED_PATH);
   uncertainIds = loadJsonSet(UNCERTAIN_PATH);
 
   const api = createApiClient();
-  const session = await api.signIn();
-  console.log(`[gateway] signed in as ${session.user?.email} (${session.user?.role})`);
-
+  const gateway = await connectGateway(api);
   const code = encodeURIComponent(GATEWAY_CODE);
-  const { gateway } = await api.request("GET", `/print/gateways/${code}`);
   if (gateway) {
     gatewayId = gateway.id;
     console.log(`[gateway] bound to ${gateway.name} (${gateway.id})`);
@@ -593,7 +640,16 @@ async function runGatewayWorker() {
     }
   }
 
-  async function heartbeat(printerStatus = "ONLINE") {
+  /** Printer health as last reported to the API. */
+  let printerStatus = "ONLINE";
+  /** While the printer is unreachable, claiming pauses until this time. */
+  let printerDownUntil = 0;
+  let outageAttempts = 0;
+  let pushConnected = false;
+  let pollTimer = null;
+  let retryTimer = null;
+
+  async function heartbeat() {
     try {
       const res = await api.request("POST", `/print/gateways/${code}/heartbeat`, {
         status: "ONLINE",
@@ -608,75 +664,136 @@ async function runGatewayWorker() {
     }
   }
 
+  function setPrinterStatus(next) {
+    if (printerStatus === next) return;
+    printerStatus = next;
+    void heartbeat();
+  }
+
   const jobAction = (jobId, action, body) =>
     api.request("POST", `/print/jobs/${encodeURIComponent(jobId)}/${action}`, body ?? {});
 
-  async function processOne() {
+  /** Completes a job and, in the same call, claims the next one. */
+  async function completeAndClaimNext(jobId) {
+    const res = await jobAction(jobId, "complete", { claimNext: true, workerId: WORKER_ID });
+    return res?.next ?? null;
+  }
+
+  async function claimFirst() {
+    try {
+      const res = await api.request("POST", `/print/gateways/${code}/claim`, {
+        workerId: WORKER_ID,
+      });
+      return res?.job ?? null;
+    } catch (error) {
+      if (error.status !== 404) console.error(`[gateway] claim failed: ${error.message}`);
+      return null;
+    }
+  }
+
+  /** Prints one claimed job; returns the next claimed job, or null to stop. */
+  async function handleJob(job) {
+    if (processedIds.has(job.id)) {
+      console.warn(`[gateway] skip already-processed ${job.id}`);
+      return completeAndClaimNext(job.id);
+    }
+    if (uncertainIds.has(job.id)) {
+      console.warn(`[gateway] skip uncertain ${job.id} — cashier must review`);
+      await jobAction(job.id, "fail", { error: "UNCERTAIN_STATE_NEEDS_REVIEW", requeue: false });
+      return claimFirst();
+    }
+
+    console.log(`[gateway] printing ${job.id} (${job.job_type})`);
+    const started = Date.now();
+    await jobAction(job.id, "printing");
+    markUncertain(job.id);
+    try {
+      await printPayload(job.payload);
+    } catch (printError) {
+      const message = printError instanceof Error ? printError.message : String(printError);
+      if (printError?.notPrinted) {
+        // Printer off / out of range: nothing printed. Put the ticket back and
+        // wait for the printer instead of failing every queued ticket.
+        uncertainIds.delete(job.id);
+        saveJsonSet(UNCERTAIN_PATH, uncertainIds);
+        await jobAction(job.id, "fail", { error: message.slice(0, 500), notPrinted: true });
+        outageAttempts += 1;
+        const delay = Math.min(2_000 * 2 ** (outageAttempts - 1), MAX_BACKOFF_MS);
+        printerDownUntil = Date.now() + delay;
+        console.error(
+          `[gateway] printer unreachable (${message}); ${job.id} kept in queue, retrying in ${delay / 1000}s`,
+        );
+        setPrinterStatus("OFFLINE");
+        return null;
+      }
+      // Bytes may have reached the printer: never reprint blindly.
+      console.error(`[gateway] print failed ${job.id}: ${message}`);
+      await jobAction(job.id, "fail", { error: message.slice(0, 500), requeue: false });
+      setPrinterStatus("DEGRADED");
+      return claimFirst();
+    }
+
+    markProcessed(job.id);
+    if (outageAttempts > 0) console.log("[gateway] printer is back");
+    outageAttempts = 0;
+    printerDownUntil = 0;
+    setPrinterStatus("ONLINE");
+    const next = await completeAndClaimNext(job.id);
+    console.log(`[gateway] printed ${job.id} in ${Date.now() - started}ms`);
+    return next;
+  }
+
+  async function processQueue() {
     if (busy) return;
     busy = true;
     try {
-      while (true) {
-        let job;
-        try {
-          ({ job } = await api.request("POST", `/print/gateways/${code}/claim`, {
-            workerId: WORKER_ID,
-          }));
-        } catch (error) {
-          if (error.status !== 404) console.error(`[gateway] claim failed: ${error.message}`);
-          break;
-        }
-        if (!job) break;
-
-        if (processedIds.has(job.id)) {
-          console.warn(`[gateway] skip already-processed ${job.id}`);
-          await jobAction(job.id, "complete");
-          continue;
-        }
-        if (uncertainIds.has(job.id)) {
-          console.warn(`[gateway] skip uncertain ${job.id} — cashier must review`);
-          await jobAction(job.id, "fail", { error: "UNCERTAIN_STATE_NEEDS_REVIEW", requeue: false });
-          continue;
-        }
-
-        console.log(`[gateway] printing ${job.id} (${job.job_type})`);
-        const started = Date.now();
-        await jobAction(job.id, "printing");
-        markUncertain(job.id);
-        try {
-          await printPayload(job.payload);
-          markProcessed(job.id);
-          await jobAction(job.id, "complete");
-          console.log(`[gateway] printed ${job.id} in ${Date.now() - started}ms`);
-          await heartbeat("ONLINE");
-        } catch (printError) {
-          const message = printError instanceof Error ? printError.message : String(printError);
-          console.error(`[gateway] print failed ${job.id}: ${message}`);
-          // Physical result unknown if we may have partially printed — keep uncertain, don't auto-requeue blindly
-          await jobAction(job.id, "fail", { error: message.slice(0, 500), requeue: false });
-          await heartbeat("OFFLINE");
-          break;
-        }
-      }
+      let job = await claimFirst();
+      while (job) job = await handleJob(job);
     } catch (error) {
+      // A claimed job whose update failed is recovered by the API (stale claims
+      // go back to the queue; stale prints are flagged for review).
       console.error(`[gateway] job update failed: ${error.message}`);
     } finally {
       busy = false;
       if (wakeQueue) {
         wakeQueue = false;
-        void processOne();
+        requestProcess();
       }
     }
   }
 
   function requestProcess() {
+    const waitMs = printerDownUntil - Date.now();
+    if (waitMs > 0) {
+      // Printer outage: one retry when the backoff ends, not one per wake-up.
+      if (!retryTimer) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          requestProcess();
+        }, waitMs);
+      }
+      return;
+    }
     if (busy) {
       wakeQueue = true;
       return;
     }
-    void processOne();
+    void processQueue();
   }
 
-  await heartbeat("ONLINE");
+  /** Fast poll only when live push is down; push covers the normal case. */
+  function schedulePoll() {
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = setTimeout(
+      () => {
+        requestProcess();
+        schedulePoll();
+      },
+      pushConnected ? IDLE_POLL_MS : POLL_MS,
+    );
+  }
+
+  await heartbeat();
   if (PRINT_ADAPTER === "windows") {
     try {
       await ensurePrintWorker();
@@ -686,16 +803,15 @@ async function runGatewayWorker() {
       );
     }
   }
-  console.log(`[gateway] ONLINE — poll every ${POLL_MS}ms (live push wakes instantly when connected)`);
+  console.log(
+    `[gateway] ONLINE worker=${WORKER_ID} — live push, poll ${IDLE_POLL_MS}ms (${POLL_MS}ms when push is down)`,
+  );
   requestProcess();
+  schedulePoll();
 
   setInterval(() => {
     void heartbeat();
   }, HEARTBEAT_MS);
-
-  setInterval(() => {
-    requestProcess();
-  }, POLL_MS);
 
   // Live push: a queued job on this gateway wakes the worker immediately.
   const socket = io(API_URL, {
@@ -710,17 +826,23 @@ async function runGatewayWorker() {
   });
   socket.on("connect", () => {
     console.log("[gateway] live push connected");
+    pushConnected = true;
+    schedulePoll();
     requestProcess();
   });
   socket.on("disconnect", (reason) => {
     console.warn(`[gateway] live push disconnected (${reason}) — using fast poll`);
+    pushConnected = false;
+    schedulePoll();
     // Token expiry disconnects from the server side; reconnect with a fresh token.
     if (reason === "io server disconnect") socket.connect();
   });
   socket.on("connect_error", () => {
+    pushConnected = false;
     setTimeout(() => socket.connect(), 5_000);
   });
   socket.on("db:change", (change) => {
+    if (change.event === "RESYNC") return requestProcess();
     if (change.table !== "print_jobs" || !change.row) return;
     if (gatewayId && change.row.gateway_id !== gatewayId) return;
     if (change.row.status === "QUEUED") requestProcess();
@@ -739,11 +861,13 @@ async function runGatewayWorker() {
   });
 }
 
+process.on("unhandledRejection", (error) => {
+  console.error("[agent] unhandled:", error instanceof Error ? error.message : error);
+});
+
 if (gatewayEnabled) {
   runGatewayWorker().catch((error) => {
     console.error("[gateway] fatal:", error instanceof Error ? error.message : error);
+    process.exit(1); // let Task Scheduler / the service wrapper restart us
   });
 }
-
-const __filename = fileURLToPath(import.meta.url);
-void __filename;

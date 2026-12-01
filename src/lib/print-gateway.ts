@@ -3,8 +3,7 @@ import { isBackendConfigured } from "./backend/http.ts";
 import {
   defaultPrintGatewayCode,
   failedJobReprintRequest,
-  fetchGatewayQueueStats,
-  fetchPrintGatewayByCode,
+  fetchPrintGatewayWithStats,
   gatewayLooksOnline,
   isPrintGatewayMode,
   isUnprintedFailedJob,
@@ -27,8 +26,7 @@ export type PrintGatewaySnapshot = {
 };
 
 export async function loadPrintGatewaySnapshot(): Promise<PrintGatewaySnapshot> {
-  const gateway = await fetchPrintGatewayByCode(defaultPrintGatewayCode());
-  const stats = await fetchGatewayQueueStats(gateway?.id);
+  const { gateway, stats } = await fetchPrintGatewayWithStats(defaultPrintGatewayCode());
   const online = gatewayLooksOnline(gateway);
   const loaded = gateway
     ? await listPrintJobs({ gatewayId: gateway.id, status: UNPRINTED_PRINT_STATUSES, limit: 50 })
@@ -60,6 +58,7 @@ export function useFailedPrintReprintJobs(enabled: boolean) {
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
     let gatewayId: string | undefined;
+    let debounce: number | null = null;
 
     const load = async () => {
       try {
@@ -69,8 +68,13 @@ export function useFailedPrintReprintJobs(enabled: boolean) {
         if (snapshot.gateway?.id && snapshot.gateway.id !== gatewayId) {
           unsubscribe?.();
           gatewayId = snapshot.gateway.id;
+          // A busy queue changes several times per ticket; refetch once it settles.
           unsubscribe = subscribePrintJobs(gatewayId, () => {
-            void load();
+            if (debounce) window.clearTimeout(debounce);
+            debounce = window.setTimeout(() => {
+              debounce = null;
+              void load();
+            }, 2_500);
           });
         }
       } catch {
@@ -86,6 +90,7 @@ export function useFailedPrintReprintJobs(enabled: boolean) {
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      if (debounce) window.clearTimeout(debounce);
       unsubscribe?.();
     };
   }, [enabled]);

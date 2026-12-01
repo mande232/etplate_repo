@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Icons from "lucide-react";
 import { Chip } from "@/components/ui-kit";
 import { verifyBankPayment } from "@/lib/api/verify-et.functions";
@@ -581,14 +581,21 @@ export function BillDialog({
     onReceipt(viewOrder, generated);
   }
 
+  const receiptPrintingRef = useRef(false);
+
   function previewReceipt() {
     if (!receipt) return;
     onReceipt(currentOrder, receipt);
   }
 
   async function printReceipt() {
+    if (receiptPrintingRef.current) return; // a double tap must not count two reprints
+    receiptPrintingRef.current = true;
     const result = store.recordReceiptPrint(currentOrder.id);
-    if (!result) return;
+    if (!result) {
+      receiptPrintingRef.current = false;
+      return;
+    }
     const viewOrder: Order = { ...currentOrder, receipt: result.receipt };
     onReceipt(viewOrder, result.receipt, result.reprint);
     try {
@@ -604,6 +611,8 @@ export function BillDialog({
       showError(
         error instanceof Error ? error.message : "Could not print receipt.",
       );
+    } finally {
+      receiptPrintingRef.current = false;
     }
   }
 
@@ -1220,6 +1229,7 @@ export function ReceiptDialog({ view, onClose }: { view: ReceiptView; onClose: (
   const unpaid = !order.payment || order.paymentStatus === "Unpaid";
 
   async function printReceipt() {
+    if (printing) return; // a double tap must not count two reprints
     const result = store.recordReceiptPrint(order.id);
     if (!result) return;
     setPrinting(true);

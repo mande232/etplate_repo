@@ -105,6 +105,7 @@ import {
 import type { GuestOrderRequest } from "./guest-ordering";
 import { getModuleRecordsSnapshot, replaceModuleRecords, setModuleRecordsSnapshot } from "./module-records";
 import { connectOrdersSocket, emitOrdersSocketEvent, subscribeOrdersSocket } from "./orders-realtime";
+import { mergeOrder3, newOrderLineId, sameValue, takeRemoteOrder } from "./order-merge";
 import { showError } from "./toast";
 import { assignedWaiterMatches, waiterCannotUseTableReason } from "./waiter-identity";
 import {
@@ -130,7 +131,7 @@ import {
   rejectOpenBillsTransferRequest,
   transferOpenBillsToWaiter,
 } from "./waiter-bill-transfer";
-import { bonoTicketsToPrint } from "./station-ticket-print";
+import { bonoTicketsToPrint, nextBonoPrintCount } from "./station-ticket-print";
 import {
   EMPTY_STOCK_ITEMS,
   EMPTY_STOCK_LEDGER,
@@ -394,7 +395,12 @@ interface AppStore {
     actor: string,
   ) => { closed: number; failed: Array<{ id: string; error: string }> };
   reprintKitchenTickets: (orderIds: string[], actor: string) => Promise<number>;
-  recordBonoPrint: (orderId: string, actor: string, ticketIds?: string[]) => Order | null;
+  recordBonoPrint: (
+    orderId: string,
+    actor: string,
+    ticketIds?: string[],
+    options?: { reprint?: boolean },
+  ) => Order | null;
   advanceManualDeliveryTickets: (
     orderId: string,
     status: Extract<StationTicketStatus, "PREPARING" | "READY">,
@@ -942,6 +948,7 @@ function cartLinesToOrderLines(
         || stationToOperationalLocation(finalStation)
         || undefined;
     return {
+      lineId: newOrderLineId(),
       menuItemId: item.id,
       name: item.name_en,
       qty,
@@ -1095,6 +1102,8 @@ const CUSTOM_TABLE_AREAS_STORAGE_KEY = "bl_table_areas";
 const DELETED_TABLES_STORAGE_KEY = "bl_deleted_tables";
 const ORDERS_STORAGE_KEY = "bl_orders";
 const PENDING_ORDERS_STORAGE_KEY = "bl_pending_orders";
+/** Server copies that pending order edits started from (for merging after a conflict). */
+const PENDING_ORDER_BASES_STORAGE_KEY = "bl_pending_order_bases";
 const PENDING_TABLES_STORAGE_KEY = "bl_pending_tables";
 const SUPPLIERS_STORAGE_KEY = "bl_suppliers";
 const CUSTOMERS_STORAGE_KEY = "bl_customers";
@@ -1290,6 +1299,30 @@ function loadPendingOrderWrites(): Order[] {
   }
 }
 
+function loadPendingOrderBases(): Order[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_ORDER_BASES_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as Order[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingOrderBases(pending: ReadonlyMap<string, Order>, bases: ReadonlyMap<string, Order>) {
+  if (typeof window === "undefined") return;
+  try {
+    const rows = [...pending.keys()]
+      .map((id) => bases.get(id))
+      .filter((order): order is Order => Boolean(order));
+    if (rows.length === 0) window.sessionStorage.removeItem(PENDING_ORDER_BASES_STORAGE_KEY);
+    else window.sessionStorage.setItem(PENDING_ORDER_BASES_STORAGE_KEY, JSON.stringify(rows));
+  } catch {
+    // Without a stored base a conflict falls back to the richer-copy merge.
+  }
+}
+
 function savePendingOrderWrites(pending: ReadonlyMap<string, Order>) {
   if (typeof window === "undefined") return;
   try {
@@ -1386,19 +1419,6 @@ function saveStoredPurchaseOrders(items: readonly PurchaseOrder[]) {
 
 function mergeById<T extends { id: string }>(primary: readonly T[], fallback: readonly T[]) {
   return mergeByKey(primary, fallback, (item) => item.id);
-}
-
-/** Live backend snapshot is partial (open + recent closed). Merge into existing history. */
-function mergePartialSnapshotOrders(incoming: readonly Order[], existing: readonly Order[]): Order[] {
-  const existingById = new Map(existing.map((order) => [order.id, order] as const));
-  const mergedIncoming = incoming.map((row) => {
-    const current = existingById.get(row.id);
-    if (!current) return row;
-    return mergeOrderPreferringSettlement(current, row);
-  });
-  const incomingIds = new Set(incoming.map((order) => order.id));
-  const keptLocal = existing.filter((order) => !incomingIds.has(order.id));
-  return [...mergedIncoming, ...keptLocal];
 }
 
 /** Pending local writes always win until the API confirms the write. */
@@ -1724,6 +1744,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const pendingTablesBootstrappedRef = useRef(false);
   /** Local order creates/edits waiting on DB confirmation — hydrate must not wipe these. */
   const pendingOrdersWritesRef = useRef(new Map<string, Order>());
+  /**
+   * Last server copy of each order (with its version). Local edits are saved
+   * against this version, and merged onto newer server copies with it as the base.
+   */
+  const orderBaseRef = useRef(new Map<string, Order>());
   const orderSyncRetryTimerRef = useRef<number | null>(null);
   const pendingOrdersBootstrappedRef = useRef(false);
   const recentPosCreateRef = useRef<{ key: string; orderId: string; at: number } | null>(null);
@@ -1739,6 +1764,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     pendingOrdersBootstrappedRef.current = true;
     for (const order of loadPendingOrderWrites()) {
       if (order?.id) pendingOrdersWritesRef.current.set(order.id, order);
+    }
+    for (const order of loadPendingOrderBases()) {
+      if (order?.id) orderBaseRef.current.set(order.id, order);
     }
   }
 
@@ -1787,11 +1815,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (expected && pending !== expected) return;
     pendingOrdersWritesRef.current.delete(orderId);
     savePendingOrderWrites(pendingOrdersWritesRef.current);
+    savePendingOrderBases(pendingOrdersWritesRef.current, orderBaseRef.current);
   }
 
   function rememberPendingOrderWrite(order: Order) {
     pendingOrdersWritesRef.current.set(order.id, order);
     savePendingOrderWrites(pendingOrdersWritesRef.current);
+    savePendingOrderBases(pendingOrdersWritesRef.current, orderBaseRef.current);
+  }
+
+  /**
+   * Version a local edit of this order is saved against: the last server copy
+   * this device saw. 0 = new order. (Not `order.version`: an order cloned from
+   * another, e.g. a split bill, carries the original's version.) An existing
+   * order with no known base gets a conflict back and is merged and resaved.
+   */
+  function orderBaseVersion(order: Order) {
+    return orderBaseRef.current.get(order.id)?.version ?? 0;
+  }
+
+  /**
+   * Takes server copies of orders (live push, reload, or a save conflict).
+   * Copies older than what this device already has are ignored. An order with
+   * an unsaved local edit gets the edit merged onto the server copy (it stays
+   * pending and is saved against the new version); otherwise the server copy
+   * replaces the local one. Returns the next order list (state is not set).
+   */
+  function mergeRemoteOrders(current: readonly Order[], remotes: readonly Order[]): Order[] {
+    if (remotes.length === 0) return [...current];
+    const byId = new Map(current.map((order) => [order.id, order] as const));
+    const added: Order[] = [];
+    let pendingChanged = false;
+    for (const remote of remotes) {
+      const base = orderBaseRef.current.get(remote.id);
+      if (base?.version != null && remote.version != null && remote.version <= base.version) {
+        continue; // stale, or the echo of this device's own save
+      }
+      const pending = pendingOrdersWritesRef.current.get(remote.id);
+      const local = byId.get(remote.id);
+      let next: Order;
+      if (pending) {
+        next = mergeOrder3(base, pending, remote);
+        // Already what the server has (e.g. the live echo of a save still in flight)?
+        // Then nothing is left to save.
+        const settled = (Object.keys(remote) as (keyof Order)[]).every((key) =>
+          sameValue(next[key], remote[key]),
+        );
+        if (settled) pendingOrdersWritesRef.current.delete(remote.id);
+        else pendingOrdersWritesRef.current.set(remote.id, next);
+        pendingChanged = true;
+      } else {
+        next = takeRemoteOrder(local, remote);
+      }
+      orderBaseRef.current.set(remote.id, remote);
+      if (byId.has(remote.id)) byId.set(remote.id, next);
+      else added.push(next);
+    }
+    if (pendingChanged) {
+      savePendingOrderWrites(pendingOrdersWritesRef.current);
+      savePendingOrderBases(pendingOrdersWritesRef.current, orderBaseRef.current);
+    }
+    return [...added, ...current.map((order) => byId.get(order.id) ?? order)];
+  }
+
+  /** Replaces orders in state without queueing a save (the change came from the server). */
+  function setOrdersFromServer(update: (prev: Order[]) => Order[]) {
+    const latest = latestStateRef.current;
+    const next = normalizeStationOrders(update(latest.orders), latest.menuStations, latest.menuItems);
+    latestStateRef.current = { ...latest, orders: next };
+    setOrderState(next);
+    saveStoredOrders(next);
+    return next;
   }
 
   function clearPendingTableWrite(tableId: string, expected?: Table) {
@@ -1881,20 +1975,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const markWritten = (written: Order[]) => {
-        for (const order of written) {
-          const pending = pendingOrdersWritesRef.current.get(order.id);
-          if (pending && orderLineWeight(pending) > orderLineWeight(order)) continue;
-          clearPendingOrderWrite(order.id, order);
-        }
-      };
-
       async function writeLatest(): Promise<{ ok: boolean; error?: string }> {
         try {
           const latestChanged = resolveLatest();
           if (latestChanged.length === 0) return { ok: true };
-          await syncBackendOrders(latestChanged);
-          markWritten(latestChanged);
+          const outcome = await syncBackendOrders(latestChanged, orderBaseVersion);
+          const sentById = new Map(latestChanged.map((order) => [order.id, order] as const));
+
+          // Saved: the copy that was sent is now the server's copy at the new version.
+          const numbered = new Map<string, string>();
+          for (const id of outcome.saved) {
+            const sent = sentById.get(id);
+            const version = outcome.versions[id];
+            if (!sent || version === undefined) continue;
+            const orderNo = outcome.orderNos[id] ?? sent.orderNo;
+            if (orderNo !== sent.orderNo) numbered.set(id, orderNo);
+            const known = orderBaseRef.current.get(id);
+            if (known?.version == null || known.version < version) {
+              orderBaseRef.current.set(id, { ...sent, version, orderNo });
+            }
+            // Edited again while saving? Keep that edit pending; it saves on the next pass.
+            if (pendingOrdersWritesRef.current.get(id) === sent) clearPendingOrderWrite(id);
+            else {
+              const pending = pendingOrdersWritesRef.current.get(id);
+              if (pending && numbered.has(id)) {
+                pendingOrdersWritesRef.current.set(id, { ...pending, orderNo });
+              }
+            }
+          }
+          if (numbered.size > 0) {
+            // Show the number the server gave (the device's guess may be taken).
+            setOrdersFromServer((prev) =>
+              prev.map((order) => {
+                const orderNo = numbered.get(order.id);
+                return orderNo ? { ...order, orderNo, version: outcome.versions[order.id] } : order;
+              }),
+            );
+          }
+
+          // Changed on another device: merge this edit onto the server copy, then save again.
+          if (outcome.conflicts.length > 0) {
+            setOrdersFromServer((prev) => mergeRemoteOrders(prev, outcome.conflicts));
+          }
+
+          // Deleted on the server: drop the edit and the order.
+          if (outcome.gone.length > 0) {
+            const gone = new Set(outcome.gone);
+            for (const id of gone) {
+              orderBaseRef.current.delete(id);
+              clearPendingOrderWrite(id);
+            }
+            setOrdersFromServer((prev) => prev.filter((order) => !gone.has(order.id)));
+          }
           return { ok: true };
         } catch (error) {
           reportBackendError("orders sync", error);
@@ -2168,15 +2300,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...item,
           station: resolveProductionStation(item, nextStations),
         }));
-        const nextOrders = applyPendingOrderWrites(
-          normalizeStationOrders(
-            snapshot.orders
-              ? mergePartialSnapshotOrders(snapshot.orders, latest.orders)
-              : latest.orders,
-            nextStations,
-            routedMenuItems,
-          ),
-          pendingOrdersWritesRef.current,
+        // The live snapshot is partial (open + recently closed): older history stays.
+        // Newer server copies replace local ones; unsaved local edits are merged on top.
+        const nextOrders = normalizeStationOrders(
+          snapshot.orders ? mergeRemoteOrders(latest.orders, snapshot.orders) : latest.orders,
+          nextStations,
+          routedMenuItems,
         );
         const nextStock = snapshot.stock ?? latest.stock;
         const nextSuppliers = snapshot.suppliers ?? latest.suppliers;
@@ -2345,31 +2474,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         const latest = latestStateRef.current;
         if (change.table === "orders") {
-          let nextOrders = latest.orders;
           if (change.event === "DELETE" && change.deletedId) {
-            nextOrders = nextOrders.filter((order) => order.id !== change.deletedId);
+            const deletedId = change.deletedId;
+            orderBaseRef.current.delete(deletedId);
+            clearPendingOrderWrite(deletedId);
+            setOrdersFromServer((prev) => prev.filter((order) => order.id !== deletedId));
           } else if (change.order) {
-            const pending = pendingOrdersWritesRef.current.get(change.order.id);
-            const current = nextOrders.find((order) => order.id === change.order!.id);
             const remote = change.order;
-            const remoteWins =
-              !pending ||
-              orderSettlementRank(remote) > orderSettlementRank(pending) ||
-              orderLinesRevision(remote) > orderLinesRevision(pending);
-            if (remoteWins) pendingOrdersWritesRef.current.delete(remote.id);
-            const incoming = remoteWins ? remote : pending;
-            nextOrders = upsertById(
-              nextOrders,
-              current ? mergeOrderPreferringSettlement(current, incoming) : incoming,
-            );
+            setOrdersFromServer((prev) => mergeRemoteOrders(prev, [remote]));
+            // A merged edit still pending is saved against the new version.
+            if (pendingOrdersWritesRef.current.has(remote.id)) schedulePendingOrderSyncRetry();
           }
-          nextOrders = applyPendingOrderWrites(
-            normalizeStationOrders(nextOrders, latest.menuStations, latest.menuItems),
-            pendingOrdersWritesRef.current,
-          );
-          latestStateRef.current = { ...latest, orders: nextOrders };
-          setOrderState(nextOrders);
-          saveStoredOrders(nextOrders);
         } else if (change.table === "dining_tables") {
           const deletedIds = new Set(readStoredTextValues(DELETED_TABLES_STORAGE_KEY));
           let nextTables = latest.tables;
@@ -2482,6 +2597,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       else fn?.();
     });
     const unsubscribe = subscribeOrdersSocket((event) => {
+      // With the API, saved orders and sales arrive from the server (versioned,
+      // confirmed). A peer's snapshot may be unsaved or older, so it is only
+      // used in local-only mode.
+      if (isBackendConfigured) return;
       const snapshot = event.meta?.order as Order | undefined;
       const sales = event.meta?.sales as SalesRecord[] | undefined;
       if (
@@ -2530,7 +2649,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!event.key || !event.newValue) return;
       applyingBackendSnapshotRef.current = true;
       try {
-        if (event.key === ORDERS_STORAGE_KEY) {
+        // With the API each tab gets orders from the server; another tab's
+        // cached copy can be older, so it must not overwrite this one.
+        if (event.key === ORDERS_STORAGE_KEY && !isBackendConfigured) {
           const parsed = readStorageEventRows<Order>(event);
           if (!parsed) return;
           const incomingOrders = normalizeStationOrders(
@@ -5493,7 +5614,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  function recordBonoPrint(orderId: string, actor: string, ticketIds?: string[]) {
+  function recordBonoPrint(
+    orderId: string,
+    actor: string,
+    ticketIds?: string[],
+    options?: { reprint?: boolean },
+  ) {
     const existing =
       latestStateRef.current.orders.find((order) => order.id === orderId) ??
       pendingOrdersWritesRef.current.get(orderId);
@@ -5517,7 +5643,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         existing;
       const nextOrder: Order = {
         ...current,
-        bonoPrintCount: (current.bonoPrintCount ?? 0) + 1,
+        // Only a reprint counts up; slips for new / added items do not.
+        bonoPrintCount: nextBonoPrintCount(current, options?.reprint),
         bonoLastPrintedAt: new Date().toISOString(),
         bonoLastPrintedBy: actor.trim() || current.bonoLastPrintedBy,
         bonoReprintRequestedBy: undefined,
@@ -5559,6 +5686,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         order.id,
         actor,
         jobs.flatMap((job) => job.ticketIds ?? (job.ticketId ? [job.ticketId] : [])),
+        { reprint: true },
       );
       printed += 1;
       emitOrdersSocketEvent({

@@ -1,0 +1,1 @@
+import{h8 as a,r as n,a0 as s,a1 as o,j as r,bo as u}from"./index-D92a1jE3.js";function c(){const{code:e}=a.useParams();return n.useState(()=>{const t=s(e);return t&&typeof window<"u"&&o(t),t}),r.jsx(u,{to:"/login",replace:!0})}export{c as component};

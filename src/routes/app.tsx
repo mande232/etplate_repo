@@ -21,6 +21,7 @@ import {
 import { StockModuleBridge } from "@/components/stock-module-bridge";
 import { showInfo } from "@/lib/toast";
 import { BRAND_NAME } from "@/lib/brand";
+import { isPlatformNavActive, PLATFORM_NAV } from "@/components/platform/shared";
 import { useSystemSettingsSync } from "@/lib/system-settings-sync";
 
 export const Route = createFileRoute("/app")({ component: AppShell });
@@ -126,7 +127,7 @@ const NAV: { to: string; label: string; icon: string; group: string }[] = [
   { to: "/app/printer-settings", label: "POS Printer", icon: "Printer", group: "System" },
   { to: "/app/settings", label: "Settings", icon: "Settings2", group: "Finance" },
   // Only platform administrators see this (not part of any role's ROLE_NAV).
-  { to: "/app/platform", label: "Restaurants", icon: "Building2", group: "Platform" },
+  { to: "/app/platform", label: "Platform", icon: "Building2", group: "Platform" },
 ];
 
 const GROUP_LABELS = {
@@ -142,7 +143,7 @@ const GROUP_LABELS = {
 
 const NAV_LABELS = {
   Dashboard: { en: "Dashboard", am: "ዳሽቦርድ" },
-  Restaurants: { en: "Restaurants", am: "ምግብ ቤቶች" },
+  Platform: { en: "Platform", am: "መድረክ" },
   Notifications: { en: "Notifications", am: "ማሳወቂያዎች" },
   POS: { en: "POS", am: "POS" },
   Stations: { en: "Stations", am: "ጣቢያዎች" },
@@ -270,6 +271,7 @@ function PlatformShell({ user, path, onLogout }: { user: AuthUser; path: string;
   const setLang = useSetLang();
   const t = (en: string, am: string) => (lang === "am" ? am : en);
   const [dark, setDark] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   // Decide by the page actually being rendered, not the URL: while redirecting,
   // the router keeps showing the previous page until the new one has loaded.
   const showingPlatformPage = useRouterState({
@@ -282,6 +284,9 @@ function PlatformShell({ user, path, onLogout }: { user: AuthUser; path: string;
   useEffect(() => {
     if (!path.startsWith("/app/platform")) void navigate({ to: "/app/platform", replace: true });
   }, [navigate, path]);
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [path]);
 
   function toggleTheme() {
     const next = !dark;
@@ -294,23 +299,102 @@ function PlatformShell({ user, path, onLogout }: { user: AuthUser; path: string;
     }
   }
 
-  return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
-          <Link to="/app/platform" className="flex items-center gap-2 min-w-0">
-            <span className="size-8 rounded-lg bg-primary text-primary-foreground grid place-items-center shrink-0">
-              <Icons.Building2 className="size-4" />
-            </span>
-            <span className="leading-tight min-w-0">
-              <span className="block font-display text-sm font-semibold truncate">{BRAND_NAME}</span>
-              <span className="block text-[9px] uppercase tracking-[0.14em] text-muted-foreground truncate">
-                {t("Platform administration", "የመድረክ አስተዳደር")}
-              </span>
-            </span>
+  const brand = (
+    <Link to="/app/platform" className="flex items-center gap-2 min-w-0">
+      <span className="size-8 rounded-lg bg-primary text-primary-foreground grid place-items-center shrink-0">
+        <Icons.Building2 className="size-4" />
+      </span>
+      <span className="leading-tight min-w-0">
+        <span className="block font-display text-sm font-semibold truncate">{BRAND_NAME}</span>
+        <span className="block text-[9px] uppercase tracking-[0.14em] text-muted-foreground truncate">
+          {t("Platform administration", "የመድረክ አስተዳደር")}
+        </span>
+      </span>
+    </Link>
+  );
+
+  const nav = (
+    <nav aria-label={t("Platform", "መድረክ")} className="flex flex-col gap-0.5">
+      {PLATFORM_NAV.map((n) => {
+        const Icon = Icons[n.icon] as React.ComponentType<{ className?: string }>;
+        const active = isPlatformNavActive(n.to, path);
+        return (
+          <Link
+            key={n.to}
+            to={n.to}
+            aria-current={active ? "page" : undefined}
+            className={`h-10 px-3 rounded-lg text-sm inline-flex items-center gap-2.5 transition-colors ${
+              active
+                ? "bg-ember/10 text-ember font-medium"
+                : "text-muted-foreground hover:text-foreground hover:bg-surface-2"
+            }`}
+          >
+            <Icon className="size-4 shrink-0" />
+            {t(n.en, n.am)}
           </Link>
+        );
+      })}
+    </nav>
+  );
+
+  const account = (
+    <div className="flex items-center gap-2.5 rounded-lg border border-border bg-surface/60 px-2.5 py-2 min-w-0">
+      <span className="size-8 rounded-full bg-primary/10 text-primary grid place-items-center text-xs font-semibold shrink-0">
+        {user.name.slice(0, 1).toUpperCase()}
+      </span>
+      <span className="min-w-0 leading-tight">
+        <span className="block text-sm font-medium truncate">{user.name}</span>
+        <span className="block text-[11px] text-muted-foreground truncate">{user.email}</span>
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-background lg:pl-60">
+      <aside className="hidden lg:flex fixed inset-y-0 left-0 z-30 w-60 flex-col gap-5 border-r border-border bg-card px-3 py-4">
+        <div className="px-1">{brand}</div>
+        {nav}
+        <div className="mt-auto">{account}</div>
+      </aside>
+
+      {menuOpen && (
+        <div className="lg:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label={t("Menu", "ምናሌ")}>
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/40"
+            aria-label={t("Close menu", "ምናሌ ዝጋ")}
+            onClick={() => setMenuOpen(false)}
+          />
+          <div className="absolute inset-y-0 left-0 w-64 max-w-[85vw] bg-card border-r border-border px-3 py-4 flex flex-col gap-5 shadow-xl">
+            <div className="flex items-center justify-between px-1">
+              {brand}
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                className="size-8 grid place-items-center rounded-md hover:bg-surface-2"
+                aria-label={t("Close menu", "ምናሌ ዝጋ")}
+              >
+                <Icons.X className="size-4" />
+              </button>
+            </div>
+            {nav}
+            <div className="mt-auto">{account}</div>
+          </div>
+        </div>
+      )}
+
+      <header className="sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            className="lg:hidden size-9 grid place-items-center rounded-md border border-border bg-card hover:bg-surface-2"
+            aria-label={t("Open menu", "ምናሌ ክፈት")}
+          >
+            <Icons.Menu className="size-4" />
+          </button>
+          <div className="lg:hidden min-w-0">{brand}</div>
           <div className="ml-auto flex items-center gap-1.5">
-            <span className="hidden sm:inline text-xs text-muted-foreground mr-1">{user.name}</span>
             <div className="flex h-8 items-center rounded-md border border-border p-1 bg-card text-xs">
               {(["en", "am"] as const).map((l) => (
                 <button

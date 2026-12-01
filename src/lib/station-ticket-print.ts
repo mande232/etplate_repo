@@ -295,12 +295,24 @@ function mergeTicketsByStation(
   return [...byStation.values()];
 }
 
+/**
+ * Copy number for a Bono slip. Fresh slips (a new order, or items added to it)
+ * are always #1; only a reprint of already-printed slips counts up (#2, #3, …).
+ * `bonoPrintCount` is 1 after the first print and grows only on reprints.
+ */
+export function bonoCopyNumber(order: Pick<Order, "bonoPrintCount">, reprint?: boolean) {
+  if (!reprint) return 1;
+  return Math.max(order.bonoPrintCount ?? 0, 1) + 1;
+}
+
+/** `bonoPrintCount` after printing: unchanged for fresh slips, +1 for a reprint. */
+export function nextBonoPrintCount(order: Pick<Order, "bonoPrintCount">, reprint?: boolean) {
+  const current = Math.max(order.bonoPrintCount ?? 0, 1);
+  return reprint ? current + 1 : current;
+}
+
 function copyLabel(order: Order, options: StationTicketPrintOptions, lang: BonoLang) {
-  const copy =
-    options.printCopy ??
-    (typeof order.bonoPrintCount === "number" && order.bonoPrintCount > 0
-      ? order.bonoPrintCount
-      : 1);
+  const copy = options.printCopy ?? bonoCopyNumber(order, options.reprint);
   if (copy <= 1) return `${bonoLabel("bono", lang)} #${copy}`;
   return `${bonoLabel("reprint", lang)} #${copy}`;
 }
@@ -426,9 +438,7 @@ function escapeHtml(value: string) {
 
 export function collectBonoPrintJobs(orders: readonly Order[], options: StationTicketPrintOptions = {}) {
   return orders.flatMap((order) => {
-    const printCopy =
-      options.printCopy ??
-      (typeof order.bonoPrintCount === "number" ? order.bonoPrintCount + 1 : 1);
+    const printCopy = options.printCopy ?? bonoCopyNumber(order, options.reprint);
     const orderOptions = { ...options, printCopy };
     return bonoTicketsToPrint(order, orderOptions).map((ticket) => ({
       order,

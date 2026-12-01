@@ -48,6 +48,8 @@ export function isFinalOrderStatus(status: OrderStatus) {
 }
 
 export interface OrderLine {
+  /** Stable id so edits from several devices merge line by line. */
+  lineId?: string;
   menuItemId?: string;
   name: string;
   qty: number;
@@ -196,6 +198,8 @@ export interface Table {
 
 export interface Order {
   id: string;
+  /** Server version of this copy (bumped on every save); used to detect concurrent edits. */
+  version?: number;
   orderNo: string;
   source: "Dine-in" | "Takeaway" | "Room" | "Delivery" | "QR";
   ref: string;

@@ -449,6 +449,26 @@ export async function fetchPrintGatewayByCode(code = defaultPrintGatewayCode()) 
   return gateway ? gatewayFromRow(gateway) : null;
 }
 
+/** The gateway and its queue counts in one request. */
+export async function fetchPrintGatewayWithStats(code = defaultPrintGatewayCode()) {
+  if (!isBackendConfigured) {
+    return {
+      gateway: null,
+      stats: { queued: 0, failed: 0, printing: 0, lastPrintedAt: undefined as string | undefined },
+    };
+  }
+  const { gateway, stats } = await fetchGateway(code);
+  return {
+    gateway: gateway ? gatewayFromRow(gateway) : null,
+    stats: {
+      queued: stats.queued,
+      failed: stats.failed,
+      printing: stats.printing,
+      lastPrintedAt: stats.lastPrintedAt ?? undefined,
+    },
+  };
+}
+
 /** Queue counts for this device's gateway (the gateway id argument is kept for callers). */
 export async function fetchGatewayQueueStats(_gatewayId?: string) {
   if (!isBackendConfigured) {

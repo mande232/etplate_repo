@@ -1658,7 +1658,9 @@ function Orders() {
                 <DropdownMenuItem
                   className={itemClass}
                   onSelect={() => {
-                    store.recordReceiptPrint(order.id);
+                    // Open the receipt; its Print button prints and counts the
+                    // reprint. Counting here printed nothing but still bumped it.
+                    setReceiptView({ order, receipt: order.receipt!, reprint: true });
                     setActionMenuId(null);
                   }}
                 >

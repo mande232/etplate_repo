@@ -6389,7 +6389,7 @@ function _toPrimitive$k(t, r) {
     if ("object" != _typeof$k(i)) return i;
     throw new TypeError("@@toPrimitive must return a primitive value.");
   }
-  return ("string" === r ? String : Number)(t);
+  return String(t);
 }
 var PolarRadiusAxis = /* @__PURE__ */ (function(_PureComponent) {
   function PolarRadiusAxis2() {
@@ -6676,7 +6676,7 @@ function _toPrimitive$j(t, r) {
     if ("object" != _typeof$j(i)) return i;
     throw new TypeError("@@toPrimitive must return a primitive value.");
   }
-  return ("string" === r ? String : Number)(t);
+  return String(t);
 }
 var RADIAN = Math.PI / 180;
 var eps = 1e-5;

@@ -272,6 +272,13 @@ export function buildWaiterClosingSheet(
   };
 }
 
+/** A bill that still counts toward sales and has not been paid. */
+export function isUnpaidLiveOrder(order: Order) {
+  if (order.status === "CANCELLED" || order.status === "RETURNED") return false;
+  if (order.payment) return false;
+  return order.paymentStatus !== "Paid" && order.paymentStatus !== "Refunded";
+}
+
 export function summarizeWaiterDay(
   orders: readonly Order[],
   salesRecords: readonly SalesRecord[],
@@ -286,7 +293,11 @@ export function summarizeWaiterDay(
   const voidsReturns = dayOrders
     .filter((order) => order.status === "CANCELLED" || order.status === "RETURNED")
     .reduce((sum, order) => sum + order.total, 0);
-  const grossSales = dayOrders.reduce((sum, order) => sum + order.total, 0);
+  // Gross = money still to collect on today's live bills. Cancelled / returned
+  // orders and anything already paid are left out (paid shows as "Collected").
+  const grossSales = dayOrders
+    .filter(isUnpaidLiveOrder)
+    .reduce((sum, order) => sum + (order.total ?? 0), 0);
   const collectedSales = collected.reduce((sum, row) => sum + row.revenue, 0);
   const collectedReceipts = new Set(collected.map((row) => row.receiptNumber)).size;
   const itemsSold = collected.reduce((sum, row) => sum + row.qty, 0);

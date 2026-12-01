@@ -744,7 +744,7 @@ export function WaiterDashboard() {
               <div className="mt-1 font-mono text-sm font-semibold">{waiterDay.collectedReceipts}</div>
             </div>
             <div className="rounded-xl bg-surface-2 p-3">
-              <div className="text-[11px] text-muted-foreground">{t("Gross ordered", "ጠቅላላ ትዕዛዝ")}</div>
+              <div className="text-[11px] text-muted-foreground">{t("Gross (unpaid)", "ጠቅላላ (ያልተከፈለ)")}</div>
               <div className="mt-1 break-words font-mono text-sm font-semibold">
                 {money(waiterDay.grossSales)}
               </div>

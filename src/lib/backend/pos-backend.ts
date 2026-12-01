@@ -79,6 +79,7 @@ type TableRow = {
 
 type OrderRow = {
   id: string;
+  version?: number | string | null;
   order_no: string;
   source: Order["source"];
   ref: string;
@@ -459,6 +460,7 @@ function tableToRow(table: Table) {
 function orderFromRow(row: OrderRow): Order {
   return {
     id: row.id,
+    version: row.version == null ? undefined : numberFrom(row.version),
     orderNo: row.order_no,
     source: row.source,
     ref: row.ref,
@@ -1152,10 +1154,50 @@ export async function deleteBackendTable(id: string) {
   await deactivateCatalog("dining-tables", [id]);
 }
 
-export async function syncBackendOrders(orders: Order[]) {
-  for (const batch of chunks(orders.map(orderToRow), ORDER_BATCH)) {
-    await api("/orders", { method: "PUT", body: { rows: batch } });
+export type OrderSaveOutcome = {
+  saved: string[];
+  /** New server version of each saved order. */
+  versions: Record<string, number>;
+  /** Server-assigned numbers of orders created by this save. */
+  orderNos: Record<string, string>;
+  /** Orders changed on another device since `baseVersion`: current server copies, not written. */
+  conflicts: Order[];
+  /** Orders deleted on the server; drop them locally. */
+  gone: string[];
+};
+
+type OrderSaveResponse = {
+  saved?: string[];
+  versions?: Record<string, number>;
+  orderNos?: Record<string, string>;
+  conflicts?: OrderRow[];
+  gone?: string[];
+};
+
+/**
+ * Saves orders with optimistic concurrency. `baseVersion(order)` is the server
+ * version the local edit started from (0 for a new order). An order that was
+ * changed elsewhere in the meantime is not written; it comes back in
+ * `conflicts` so the caller can merge and save again.
+ */
+export async function syncBackendOrders(
+  orders: Order[],
+  baseVersion: (order: Order) => number | undefined = (order) => order.version,
+): Promise<OrderSaveOutcome> {
+  const outcome: OrderSaveOutcome = { saved: [], versions: {}, orderNos: {}, conflicts: [], gone: [] };
+  const rows = orders.map((order) => {
+    const version = baseVersion(order);
+    return version === undefined ? orderToRow(order) : { ...orderToRow(order), version };
+  });
+  for (const batch of chunks(rows, ORDER_BATCH)) {
+    const result = await api<OrderSaveResponse>("/orders", { method: "PUT", body: { rows: batch } });
+    outcome.saved.push(...(result?.saved ?? []));
+    Object.assign(outcome.versions, result?.versions ?? {});
+    Object.assign(outcome.orderNos, result?.orderNos ?? {});
+    outcome.conflicts.push(...(result?.conflicts ?? []).map(orderFromRow));
+    outcome.gone.push(...(result?.gone ?? []));
   }
+  return outcome;
 }
 
 function shiftDateKey(date: string, days: number) {

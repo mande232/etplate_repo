@@ -80,7 +80,7 @@ function renderErrorPage(details) {
 let serverEntryPromise;
 async function getServerEntry() {
   if (!serverEntryPromise) {
-    serverEntryPromise = import("./server-Cd4ylmLA.mjs").then((n) => n.s).then(
+    serverEntryPromise = import("./server-CmLFZvB9.mjs").then((n) => n.s).then(
       (m) => m.default ?? m
     );
   }

@@ -1226,7 +1226,7 @@ function OperationsDashboard() {
                 <div className="mt-1 font-mono text-base font-semibold">{money(waiterDay.collectedSales)}</div>
               </div>
               <div className="rounded-lg border border-border bg-surface-2/50 p-3">
-                <div className="text-[11px] text-muted-foreground">{t("Gross ordered", "ጠቅላላ ትዕዛዝ")}</div>
+                <div className="text-[11px] text-muted-foreground">{t("Gross (unpaid)", "ጠቅላላ (ያልተከፈለ)")}</div>
                 <div className="mt-1 font-mono text-base font-semibold">{money(waiterDay.grossSales)}</div>
               </div>
               <div className="rounded-lg border border-border bg-surface-2/50 p-3">

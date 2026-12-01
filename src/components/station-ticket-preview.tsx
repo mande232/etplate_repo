@@ -257,7 +257,9 @@ export function StationTicketPreviewDialog({
       for (const order of printable) {
         const live = store.orders.find((row) => row.id === order.id);
         if (!live) continue;
-        store.recordBonoPrint(order.id, actor, ticketIdsToMark(order, live, clickOptions));
+        store.recordBonoPrint(order.id, actor, ticketIdsToMark(order, live, clickOptions), {
+          reprint: clickOptions.reprint,
+        });
       }
       showSuccess(
         result.viaGateway

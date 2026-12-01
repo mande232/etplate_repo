@@ -45,6 +45,11 @@ import { Route as AppSystemUsersRouteImport } from './routes/app.system-users'
 import { Route as AppTablesRouteImport } from './routes/app.tables'
 import { Route as MTableRouteImport } from './routes/m.$table'
 import { Route as RCodeRouteImport } from './routes/r.$code'
+import { Route as AppPlatformIndexRouteImport } from './routes/app.platform.index'
+import { Route as AppPlatformAccountRouteImport } from './routes/app.platform.account'
+import { Route as AppPlatformAdminsRouteImport } from './routes/app.platform.admins'
+import { Route as AppPlatformRestaurantsIndexRouteImport } from './routes/app.platform.restaurants.index'
+import { Route as AppPlatformRestaurantsIdRouteImport } from './routes/app.platform.restaurants.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -226,6 +231,33 @@ const RCodeRoute = RCodeRouteImport.update({
   path: '/r/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformAccountRoute = AppPlatformAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformAdminsRoute = AppPlatformAdminsRouteImport.update({
+  id: '/admins',
+  path: '/admins',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformRestaurantsIndexRoute =
+  AppPlatformRestaurantsIndexRouteImport.update({
+    id: '/restaurants/',
+    path: '/restaurants/',
+    getParentRoute: () => AppPlatformRoute,
+  } as any)
+const AppPlatformRestaurantsIdRoute =
+  AppPlatformRestaurantsIdRouteImport.update({
+    id: '/restaurants/$id',
+    path: '/restaurants/$id',
+    getParentRoute: () => AppPlatformRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -243,7 +275,7 @@ export interface FileRoutesByFullPath {
   '/app/notifications': typeof AppNotificationsRoute
   '/app/orders': typeof AppOrdersRoute
   '/app/payments': typeof AppPaymentsRoute
-  '/app/platform': typeof AppPlatformRoute
+  '/app/platform': typeof AppPlatformRouteWithChildren
   '/app/pos': typeof AppPosRoute
   '/app/printer-settings': typeof AppPrinterSettingsRoute
   '/app/purchases': typeof AppPurchasesRoute
@@ -264,6 +296,11 @@ export interface FileRoutesByFullPath {
   '/m/$table': typeof MTableRoute
   '/r/$code': typeof RCodeRoute
   '/app/': typeof AppIndexRoute
+  '/app/platform/account': typeof AppPlatformAccountRoute
+  '/app/platform/admins': typeof AppPlatformAdminsRoute
+  '/app/platform/': typeof AppPlatformIndexRoute
+  '/app/platform/restaurants/$id': typeof AppPlatformRestaurantsIdRoute
+  '/app/platform/restaurants/': typeof AppPlatformRestaurantsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -280,7 +317,6 @@ export interface FileRoutesByTo {
   '/app/notifications': typeof AppNotificationsRoute
   '/app/orders': typeof AppOrdersRoute
   '/app/payments': typeof AppPaymentsRoute
-  '/app/platform': typeof AppPlatformRoute
   '/app/pos': typeof AppPosRoute
   '/app/printer-settings': typeof AppPrinterSettingsRoute
   '/app/purchases': typeof AppPurchasesRoute
@@ -301,6 +337,11 @@ export interface FileRoutesByTo {
   '/m/$table': typeof MTableRoute
   '/r/$code': typeof RCodeRoute
   '/app': typeof AppIndexRoute
+  '/app/platform/account': typeof AppPlatformAccountRoute
+  '/app/platform/admins': typeof AppPlatformAdminsRoute
+  '/app/platform': typeof AppPlatformIndexRoute
+  '/app/platform/restaurants/$id': typeof AppPlatformRestaurantsIdRoute
+  '/app/platform/restaurants': typeof AppPlatformRestaurantsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -319,7 +360,7 @@ export interface FileRoutesById {
   '/app/notifications': typeof AppNotificationsRoute
   '/app/orders': typeof AppOrdersRoute
   '/app/payments': typeof AppPaymentsRoute
-  '/app/platform': typeof AppPlatformRoute
+  '/app/platform': typeof AppPlatformRouteWithChildren
   '/app/pos': typeof AppPosRoute
   '/app/printer-settings': typeof AppPrinterSettingsRoute
   '/app/purchases': typeof AppPurchasesRoute
@@ -340,6 +381,11 @@ export interface FileRoutesById {
   '/m/$table': typeof MTableRoute
   '/r/$code': typeof RCodeRoute
   '/app/': typeof AppIndexRoute
+  '/app/platform/account': typeof AppPlatformAccountRoute
+  '/app/platform/admins': typeof AppPlatformAdminsRoute
+  '/app/platform/': typeof AppPlatformIndexRoute
+  '/app/platform/restaurants/$id': typeof AppPlatformRestaurantsIdRoute
+  '/app/platform/restaurants/': typeof AppPlatformRestaurantsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -380,6 +426,11 @@ export interface FileRouteTypes {
     | '/m/$table'
     | '/r/$code'
     | '/app/'
+    | '/app/platform/account'
+    | '/app/platform/admins'
+    | '/app/platform/'
+    | '/app/platform/restaurants/$id'
+    | '/app/platform/restaurants/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -396,7 +447,6 @@ export interface FileRouteTypes {
     | '/app/notifications'
     | '/app/orders'
     | '/app/payments'
-    | '/app/platform'
     | '/app/pos'
     | '/app/printer-settings'
     | '/app/purchases'
@@ -417,6 +467,11 @@ export interface FileRouteTypes {
     | '/m/$table'
     | '/r/$code'
     | '/app'
+    | '/app/platform/account'
+    | '/app/platform/admins'
+    | '/app/platform'
+    | '/app/platform/restaurants/$id'
+    | '/app/platform/restaurants'
   id:
     | '__root__'
     | '/'
@@ -455,6 +510,11 @@ export interface FileRouteTypes {
     | '/m/$table'
     | '/r/$code'
     | '/app/'
+    | '/app/platform/account'
+    | '/app/platform/admins'
+    | '/app/platform/'
+    | '/app/platform/restaurants/$id'
+    | '/app/platform/restaurants/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -720,8 +780,63 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app/platform/': {
+      id: '/app/platform/'
+      path: '/'
+      fullPath: '/app/platform/'
+      preLoaderRoute: typeof AppPlatformIndexRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/app/platform/account': {
+      id: '/app/platform/account'
+      path: '/account'
+      fullPath: '/app/platform/account'
+      preLoaderRoute: typeof AppPlatformAccountRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/app/platform/admins': {
+      id: '/app/platform/admins'
+      path: '/admins'
+      fullPath: '/app/platform/admins'
+      preLoaderRoute: typeof AppPlatformAdminsRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/app/platform/restaurants/': {
+      id: '/app/platform/restaurants/'
+      path: '/restaurants'
+      fullPath: '/app/platform/restaurants/'
+      preLoaderRoute: typeof AppPlatformRestaurantsIndexRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/app/platform/restaurants/$id': {
+      id: '/app/platform/restaurants/$id'
+      path: '/restaurants/$id'
+      fullPath: '/app/platform/restaurants/$id'
+      preLoaderRoute: typeof AppPlatformRestaurantsIdRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
   }
 }
+
+interface AppPlatformRouteChildren {
+  AppPlatformAccountRoute: typeof AppPlatformAccountRoute
+  AppPlatformAdminsRoute: typeof AppPlatformAdminsRoute
+  AppPlatformIndexRoute: typeof AppPlatformIndexRoute
+  AppPlatformRestaurantsIdRoute: typeof AppPlatformRestaurantsIdRoute
+  AppPlatformRestaurantsIndexRoute: typeof AppPlatformRestaurantsIndexRoute
+}
+
+const AppPlatformRouteChildren: AppPlatformRouteChildren = {
+  AppPlatformAccountRoute: AppPlatformAccountRoute,
+  AppPlatformAdminsRoute: AppPlatformAdminsRoute,
+  AppPlatformIndexRoute: AppPlatformIndexRoute,
+  AppPlatformRestaurantsIdRoute: AppPlatformRestaurantsIdRoute,
+  AppPlatformRestaurantsIndexRoute: AppPlatformRestaurantsIndexRoute,
+}
+
+const AppPlatformRouteWithChildren = AppPlatformRoute._addFileChildren(
+  AppPlatformRouteChildren,
+)
 
 interface AppRouteChildren {
   AppCateringRoute: typeof AppCateringRoute
@@ -735,7 +850,7 @@ interface AppRouteChildren {
   AppNotificationsRoute: typeof AppNotificationsRoute
   AppOrdersRoute: typeof AppOrdersRoute
   AppPaymentsRoute: typeof AppPaymentsRoute
-  AppPlatformRoute: typeof AppPlatformRoute
+  AppPlatformRoute: typeof AppPlatformRouteWithChildren
   AppPosRoute: typeof AppPosRoute
   AppPrinterSettingsRoute: typeof AppPrinterSettingsRoute
   AppPurchasesRoute: typeof AppPurchasesRoute
@@ -768,7 +883,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppNotificationsRoute: AppNotificationsRoute,
   AppOrdersRoute: AppOrdersRoute,
   AppPaymentsRoute: AppPaymentsRoute,
-  AppPlatformRoute: AppPlatformRoute,
+  AppPlatformRoute: AppPlatformRouteWithChildren,
   AppPosRoute: AppPosRoute,
   AppPrinterSettingsRoute: AppPrinterSettingsRoute,
   AppPurchasesRoute: AppPurchasesRoute,
