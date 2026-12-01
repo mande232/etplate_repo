@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Env files (secrets) — keep .env.example
+.env
+.env.*
+!.env.example
+
+# Tooling / build output
+.vercel/
+.tanstack/
+.output/
+dist/
+tsc-out.txt
+*.log
