@@ -419,15 +419,6 @@ function LoginPage() {
           </div>
         </div>
 
-        <p
-          className="text-center text-xs text-muted-foreground/60 mt-6"
-          style={{
-            opacity: mounted ? 1 : 0,
-            transition: "opacity 0.6s 0.4s",
-          }}
-        >
-          {t(`Powered by ${BRAND_NAME}`, `በ${BRAND_NAME} የቀረበ`)}
-        </p>
       </div>
 
       {/* keyframes injected inline */}
