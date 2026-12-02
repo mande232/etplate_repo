@@ -12,6 +12,7 @@
 import type { Socket } from "socket.io-client";
 import {
   API_URL,
+  WS_URL,
   getAccessToken,
   getAccessTokenExpiresAt,
   getSessionUser,
@@ -103,7 +104,7 @@ async function ensureSocket(): Promise<Socket | null> {
   if (socket) return socket;
   starting ??= (async () => {
     const { io } = await import("socket.io-client");
-    const s = io(API_URL, {
+    const s = io(WS_URL!, {
       path: "/socket.io",
       transports: ["websocket", "polling"],
       // Evaluated on every (re)connect, so a refreshed token is always used.

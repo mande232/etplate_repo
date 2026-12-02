@@ -39,6 +39,11 @@ const isDevBuild = viteDev ?? nodeEnv.NODE_ENV !== "production";
  */
 export const API_URL = validUrl(readEnv("VITE_API_URL")) ?? (isDevBuild ? DEV_API_URL : undefined);
 /**
+ * WebSocket URL — must be a full URL since Vercel can't proxy WebSockets.
+ * Falls back to API_URL (works when both are on the same origin in dev).
+ */
+export const WS_URL = validUrl(readEnv("VITE_WS_URL")) ?? API_URL;
+/**
  * Restaurant code used when nobody has chosen one on this device. One EthioPlate
  * install hosts many restaurants; a build may still pin one with VITE_TENANT_SLUG.
  */
