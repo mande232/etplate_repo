@@ -7,6 +7,7 @@ import { useLang, useSetLang } from "@/lib/lang-context";
 import { lookupRestaurant } from "@/lib/backend/pos-backend";
 import { getTenantSlug, hasChosenTenant, normalizeTenantSlug, setTenantSlug } from "@/lib/backend/http";
 import { loadPublicConfig } from "@/lib/backend/platform-settings";
+import { PwaInstallButton } from "@/components/pwa-provider";
 
 export const Route = createFileRoute("/login")({ component: LoginPage });
 
@@ -168,6 +169,7 @@ function LoginPage() {
           transition: "opacity 0.5s 0.1s, transform 0.5s 0.1s",
         }}
       >
+        <PwaInstallButton />
         <div className="flex rounded-xl border border-border/60 p-0.5 bg-card/80 backdrop-blur-sm text-xs shadow-sm">
           {(["en", "am"] as const).map((l) => (
             <button

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#d7371d" />
+    <title>Offline · EthioPlate</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; background: #fefaf3; color: #29180f; }
+      body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+      main { width: min(26rem, calc(100% - 3rem)); text-align: center; padding: 2rem 0; }
+      img { width: 72px; height: 72px; border-radius: 18px; }
+      h1 { font-size: 1.8rem; margin: 1.5rem 0 .75rem; }
+      p { line-height: 1.6; }
+      a, button { display: inline-block; margin: .5rem .25rem; padding: .8rem 1.2rem; border: 0; border-radius: .75rem; font: inherit; cursor: pointer; }
+      button { background: #d7371d; color: white; }
+      a { color: inherit; }
+      :focus-visible { outline: 3px solid #d7371d; outline-offset: 4px; }
+      @media (prefers-color-scheme: dark) { :root { background: #1b0e08; color: #fffbf5; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192.png" alt="EthioPlate" />
+      <h1>You’re offline</h1>
+      <p>Connect to the internet to sign in and use EthioPlate. Orders, payments and restaurant data need a connection.</p>
+      <p lang="am">ኢትዮፕሌትን ለመጠቀም ከኢንተርኔት ጋር ይገናኙ።</p>
+      <button type="button" onclick="window.location.reload()">Try again</button>
+      <a href="/app">Open app</a>
+    </main>
+  </body>
+</html>

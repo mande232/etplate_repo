@@ -26,6 +26,7 @@ import { createStaff, deactivateStaff, listStaff, toAuthUser, updateStaff } from
 import { Toaster } from "../components/ui/sonner";
 import { installRestaurantSwitchGuard } from "../lib/restaurant-switch";
 import { StoreProvider } from "@/lib/store";
+import { PwaProvider } from "@/components/pwa-provider";
 import {
   restorePosPrinterLocalStorage,
   snapshotPosPrinterLocalStorage,
@@ -107,12 +108,19 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { name: "theme-color", content: "#d7371d" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-title", content: "EthioPlate" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
       { title: BRAND_NAME },
       { name: "description", content: "POS, station tickets, inventory, reservations, catering, ETB, VAT, Telebirr, CBE Birr, Amharic, and English for Ethiopian bars and restaurants." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" },
+      { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png", sizes: "180x180" },
       { rel: "stylesheet", href: appCss },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
@@ -375,9 +383,11 @@ function RootComponent() {
     <LangContext.Provider value={{ lang, setLang, calendar, setCalendar }}>
       <AuthContext.Provider value={auth}>
         <QueryClientProvider client={queryClient}>
-          <StoreProvider>
-            <Outlet />
-          </StoreProvider>
+          <PwaProvider>
+            <StoreProvider>
+              <Outlet />
+            </StoreProvider>
+          </PwaProvider>
           <Toaster richColors closeButton position="bottom-right" />
         </QueryClientProvider>
       </AuthContext.Provider>

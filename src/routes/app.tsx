@@ -3,6 +3,7 @@ import * as Icons from "lucide-react";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { formatEthiopic } from "@/lib/ethiopic";
 import { useCalendar, useLang, useSetCalendar, useSetLang } from "@/lib/lang-context";
+import { PwaInstallButton } from "@/components/pwa-provider";
 import { canApproveOrderReturns, canApproveOrderVoids, ROLE_NAV, useAuth, type AuthUser } from "@/lib/auth-context";
 import {
   BRANCH_PRINTERS_MODULE_KEY,
@@ -395,6 +396,7 @@ function PlatformShell({ user, path, onLogout }: { user: AuthUser; path: string;
           </button>
           <div className="lg:hidden min-w-0">{brand}</div>
           <div className="ml-auto flex items-center gap-1.5">
+            <PwaInstallButton compact />
             <div className="flex h-8 items-center rounded-md border border-border p-1 bg-card text-xs">
               {(["en", "am"] as const).map((l) => (
                 <button
@@ -819,6 +821,7 @@ function Inner({ user, onLogout, path }: { user: AuthUser; onLogout: () => void;
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1 min-[380px]:gap-1.5">
+                <PwaInstallButton compact />
                 <div className="hidden lg:flex items-center gap-2 h-8 pl-1.5 pr-3 rounded-md border border-border bg-card text-sm">
                   <div className="size-7 rounded-full bg-gradient-to-br from-ember to-teff grid place-items-center text-ember-foreground text-[10px] font-semibold">
                     {user.avatar}

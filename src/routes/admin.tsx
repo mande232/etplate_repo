@@ -4,6 +4,7 @@ import * as Icons from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { BRAND_NAME } from "@/lib/brand";
 import { useLang, useSetLang } from "@/lib/lang-context";
+import { PwaInstallButton } from "@/components/pwa-provider";
 
 /**
  * Platform administration sign-in (email + password). Platform administrators
@@ -71,6 +72,7 @@ function AdminSignIn() {
   return (
     <div className="min-h-dvh min-h-screen bg-background flex flex-col items-center justify-center px-4">
       <div className="absolute top-4 right-4 flex rounded-xl border border-border/60 p-0.5 bg-card text-xs shadow-sm">
+        <PwaInstallButton />
         {(["en", "am"] as const).map((l) => (
           <button
             key={l}
