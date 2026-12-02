@@ -17,6 +17,8 @@ function readEnv(name: string) {
 
 function validUrl(url: string | undefined) {
   if (!url) return undefined;
+  // Allow relative base paths (e.g. "/api" for a reverse-proxy setup).
+  if (url.startsWith("/")) return url.replace(/\/+$/, "");
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
