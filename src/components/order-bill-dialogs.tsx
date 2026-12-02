@@ -216,6 +216,10 @@ async function sendReceiptToPrinter(args: {
       );
       return;
     }
+    if (!queued.created) {
+      showError("This receipt was already sent to the printer.");
+      return;
+    }
     showSuccess(args.reprint ? "Reprint queued." : "Receipt queued for printing.");
     return;
   }

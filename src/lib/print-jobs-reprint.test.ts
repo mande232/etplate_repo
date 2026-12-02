@@ -79,3 +79,14 @@ test("failedJobReprintRequest reads staff reprint requests on failed jobs", () =
     reason: "Printer was offline",
   });
 });
+
+test("reprints and receipts get a new key per tap; fresh bono tickets keep a stable key", async () => {
+  const { bonoPrintKey, receiptPrintKey, printRequestNonce } = await import("./print-jobs.ts");
+  const base = { orderId: "o1", ticketId: "t1", station: "Kitchen", text: "x", batchKey: "2026-12-02T10:00" };
+  const a = printRequestNonce();
+  const b = printRequestNonce();
+  assert.notEqual(a, b);
+  assert.equal(bonoPrintKey(base, a), bonoPrintKey(base, b));
+  assert.notEqual(bonoPrintKey({ ...base, unique: true }, a), bonoPrintKey({ ...base, unique: true }, b));
+  assert.notEqual(receiptPrintKey("o1", 1, a), receiptPrintKey("o1", 1, b));
+});

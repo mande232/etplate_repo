@@ -269,23 +269,52 @@ export type StationBonoEnqueueItem = {
   station: string;
   text: string;
   batchKey?: string;
+  /**
+   * True for anything a person asked to print again (reprint, return, void,
+   * or a slip with no stored ticket id). Those get a key of their own, so the
+   * server never treats a second tap as a duplicate of an earlier print.
+   */
+  unique?: boolean;
 };
+
+/** One random value per print tap; a network retry of the same tap reuses it. */
+export function printRequestNonce() {
+  const random = globalThis.crypto?.randomUUID?.();
+  if (random) return random;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Key that decides when the server treats a bono request as a repeat.
+ * A fresh ticket keeps a stable key so two devices cannot both print it;
+ * a requested reprint is keyed by the tap that asked for it.
+ */
+export function bonoPrintKey(item: StationBonoEnqueueItem, nonce: string) {
+  if (item.unique) return `bono:${item.orderId}:${item.ticketId}:${nonce}`;
+  const batch = item.batchKey ?? new Date().toISOString().slice(0, 16);
+  return `bono:${item.orderId}:${item.ticketId}:${batch}`;
+}
+
+/** Every receipt tap is its own print: the print counter is per device and resets with the bill. */
+export function receiptPrintKey(orderId: string, printCount: number, nonce: string) {
+  return `receipt:${orderId}:${printCount}:${nonce}`;
+}
 
 export async function enqueueStationBonoJobs(
   items: StationBonoEnqueueItem[],
   requestedBy?: string,
   branch?: string,
-): Promise<{ ok: boolean; queued: number; error?: string; jobs: PrintJob[] }> {
-  if (items.length === 0) return { ok: true, queued: 0, jobs: [] };
+): Promise<{ ok: boolean; queued: number; duplicates: number; error?: string; jobs: PrintJob[] }> {
+  if (items.length === 0) return { ok: true, queued: 0, duplicates: 0, jobs: [] };
+  const nonce = printRequestNonce();
   const results = await Promise.all(
     items.map((item) => {
-      const batch = item.batchKey ?? new Date().toISOString().slice(0, 16);
       return enqueuePrintJob({
         orderId: item.orderId,
         jobType: "STATION_BONO",
         requestedBy,
         branch,
-        idempotencyKey: `bono:${item.orderId}:${item.ticketId}:${batch}`,
+        idempotencyKey: bonoPrintKey(item, nonce),
         payload: {
           text: item.text,
           station: item.station,
@@ -298,11 +327,13 @@ export async function enqueueStationBonoJobs(
     }),
   );
   const jobs: PrintJob[] = [];
+  let duplicates = 0;
   for (const result of results) {
-    if (!result.ok) return { ok: false, queued: jobs.length, error: result.error, jobs };
-    jobs.push(result.job);
+    if (!result.ok) return { ok: false, queued: jobs.length, duplicates, error: result.error, jobs };
+    if (result.created) jobs.push(result.job);
+    else duplicates += 1;
   }
-  return { ok: true, queued: jobs.length, jobs };
+  return { ok: true, queued: jobs.length, duplicates, jobs };
 }
 
 export async function enqueueCustomerReceiptJob(input: {
@@ -320,7 +351,7 @@ export async function enqueueCustomerReceiptJob(input: {
     jobType: "CUSTOMER_RECEIPT",
     requestedBy: input.requestedBy,
     branch: input.branch,
-    idempotencyKey: `receipt:${input.orderId}:${input.printCount}`,
+    idempotencyKey: receiptPrintKey(input.orderId, input.printCount, printRequestNonce()),
     payload: {
       text: input.text,
       orderNo: input.orderNo,

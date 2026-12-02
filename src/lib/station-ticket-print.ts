@@ -540,6 +540,8 @@ export function printKitchenTickets(
 
   if (mode === "gateway") {
     const batchKey = printOptions.printedAt.toISOString().slice(0, 16);
+    const requestedAgain =
+      Boolean(printOptions.reprint) || (printOptions.kind ?? "ticket") !== "ticket";
     void (async () => {
       const result = await enqueueStationBonoJobs(
         jobs.map((job) => ({
@@ -551,6 +553,7 @@ export function printKitchenTickets(
           station: job.station,
           text: job.text,
           batchKey,
+          unique: requestedAgain || job.ticketIds.length === 0,
         })),
         jobRequestedBy(orders),
       );
@@ -560,6 +563,10 @@ export function printKitchenTickets(
             ? `Order saved. Print queue failed: ${result.error}`
             : "Order saved. Could not queue tickets for the cashier printer.",
         );
+        return;
+      }
+      if (result.queued === 0 && result.duplicates > 0) {
+        showError("These tickets were already sent to the printer. Use Reprint to print them again.");
         return;
       }
       showSuccess(
