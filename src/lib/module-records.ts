@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, getSessionUser, isBackendConfigured } from "./backend/http.ts";
+import { api, getSessionUser, isBackendConfigured, onSessionChange } from "./backend/http.ts";
 import { subscribeDbChanges } from "./backend/realtime.ts";
 import {
   ensureAccessToken,
@@ -379,6 +379,7 @@ let coordinatorLoading = false;
 let coordinatorError: string | null = null;
 let applyingCoordinatorRemote = false;
 let coordinatorRealtimeUnsub: (() => void) | null = null;
+let coordinatorSessionUnsub: (() => void) | null = null;
 let coordinatorOnlineHandler: (() => void) | null = null;
 let coordinatorVisibleHandler: (() => void) | null = null;
 
@@ -475,8 +476,9 @@ function applyRemoteRowsForKey<T extends ModuleRecord>(
 
 async function runCoordinatorHydrate() {
   if (!isBackendConfigured) return;
-  // Platform accounts have no restaurant records to load.
-  if (getSessionUser()?.platformOnly) return;
+  // Root-level modules also mount on login. Wait for session restoration/sign-in.
+  const user = getSessionUser();
+  if (!user || user.platformOnly) return;
   if (coordinatorInFlight) {
     coordinatorQueued = true;
     return;
@@ -560,6 +562,17 @@ function scheduleCoordinatorHydrate() {
 function startModuleRecordsCoordinator() {
   if (coordinatorStarted || typeof window === "undefined") return;
   coordinatorStarted = true;
+  let sessionUserId = getSessionUser()?.id ?? null;
+  coordinatorSessionUnsub = onSessionChange((user) => {
+    const nextUserId = user?.id ?? null;
+    if (sessionUserId === nextUserId) return;
+    sessionUserId = nextUserId;
+    coordinatorHydrated = false;
+    coordinatorLoading = false;
+    coordinatorError = null;
+    notifyCoordinatorStatus();
+    if (user && !user.platformOnly) void runCoordinatorHydrate();
+  });
   coordinatorOnlineHandler = () => {
     void runCoordinatorHydrate();
   };
@@ -605,6 +618,8 @@ function stopModuleRecordsCoordinator() {
   }
   coordinatorRealtimeUnsub?.();
   coordinatorRealtimeUnsub = null;
+  coordinatorSessionUnsub?.();
+  coordinatorSessionUnsub = null;
 }
 
 function registerModuleRecordsHydrate(moduleKey: string, fallback: ModuleRecord[]) {
@@ -659,6 +674,11 @@ async function runSerializedModuleSync<T extends ModuleRecord>(moduleKey: string
 
   state.inFlight = (async () => {
     try {
+      const user = getSessionUser();
+      if (!user || user.platformOnly) {
+        writePendingSyncRecords(moduleKey, records);
+        return;
+      }
       if (!isBrowserOnline()) {
         throw new Error("Device is offline. Changes are saved locally and will sync when online.");
       }
@@ -666,16 +686,16 @@ async function runSerializedModuleSync<T extends ModuleRecord>(moduleKey: string
         writePendingSyncRecords(moduleKey, records);
         return;
       }
-      // If a remote wipe landed while this write was queued, drop stale payload.
-      const wiped = await ensureModuleRecordsWipeApplied();
-      if (wiped) {
-        clearPendingSyncRecords(moduleKey);
-        return;
-      }
       const token = await ensureAccessToken();
       if (!token) {
         writePendingSyncRecords(moduleKey, records);
         state.onError?.(new Error("Session expired. Sign in again to sync."));
+        return;
+      }
+      // Check for a remote wipe only after confirming an authenticated session.
+      const wiped = await ensureModuleRecordsWipeApplied();
+      if (wiped) {
+        clearPendingSyncRecords(moduleKey);
         return;
       }
       await replaceModuleRecords(moduleKey, records);

@@ -2,10 +2,11 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import * as Icons from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { BRAND_NAME, loadRestaurantProfile } from "@/lib/brand";
+import { BRAND_NAME, DEFAULT_RESTAURANT_PROFILE } from "@/lib/brand";
 import { useLang, useSetLang } from "@/lib/lang-context";
 import { lookupRestaurant } from "@/lib/backend/pos-backend";
 import { getTenantSlug, hasChosenTenant, normalizeTenantSlug, setTenantSlug } from "@/lib/backend/http";
+import { loadPublicConfig } from "@/lib/backend/platform-settings";
 
 export const Route = createFileRoute("/login")({ component: LoginPage });
 
@@ -21,7 +22,8 @@ const PARTICLES = Array.from({ length: 18 }, (_, i) => ({
 function LoginPage() {
   const { signInWithPasswordOnly, loading } = useAuth();
   const navigate = useNavigate();
-  const [restaurantProfile, setRestaurantProfile] = useState(() => loadRestaurantProfile());
+  // The server and first browser render must agree; the effect loads the selected restaurant.
+  const [restaurantProfile, setRestaurantProfile] = useState(DEFAULT_RESTAURANT_PROFILE);
   const lang = useLang();
   const setLang = useSetLang();
   const [dark, setDark] = useState(false);
@@ -37,6 +39,10 @@ function LoginPage() {
   const [codeInput, setCodeInput] = useState("");
   const [codeError, setCodeError] = useState("");
   const [checkingCode, setCheckingCode] = useState(false);
+  const [multiRestaurantEnabled, setMultiRestaurantEnabled] = useState(false);
+  const [configReady, setConfigReady] = useState(false);
+  const [configError, setConfigError] = useState(false);
+  const [configAttempt, setConfigAttempt] = useState(0);
 
   const t = (en: string, am: string) => (lang === "am" ? am : en);
 
@@ -53,18 +59,30 @@ function LoginPage() {
   }, []);
 
   useEffect(() => {
-    const code = getTenantSlug();
-    setRestaurantCode(code);
-    setCodeInput(code);
-    // A device that never chose a restaurant asks for its code first.
-    if (!hasChosenTenant()) setChangingRestaurant(true);
-    void lookupRestaurant(code)
-      .then((found) => {
+    let cancelled = false;
+    setConfigReady(false);
+    setConfigError(false);
+    void (async () => {
+      try {
+        const config = await loadPublicConfig();
+        if (cancelled) return;
+        const code = config.multiRestaurantEnabled ? getTenantSlug() : config.defaultRestaurantSlug;
+        setMultiRestaurantEnabled(config.multiRestaurantEnabled);
+        setChangingRestaurant(config.multiRestaurantEnabled && !hasChosenTenant());
+        if (!config.multiRestaurantEnabled) setTenantSlug(code);
+        setRestaurantCode(code);
+        setCodeInput(code);
+        const found = await lookupRestaurant(code);
+        if (cancelled) return;
         if (found) setRestaurantProfile(found.profile);
-        else setChangingRestaurant(true);
-      })
-      .catch((err) => console.warn("Failed to load restaurant profile", err));
-  }, []);
+        else if (config.multiRestaurantEnabled) setChangingRestaurant(true);
+        setConfigReady(true);
+      } catch {
+        if (!cancelled) setConfigError(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [configAttempt]);
 
   async function handleRestaurantCode(e: React.FormEvent) {
     e.preventDefault();
@@ -101,6 +119,7 @@ function LoginPage() {
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
+    if (!configReady) return;
     if (!password.trim()) { triggerError(t("Enter your password.", "የይለፍ ቃል ያስገቡ።")); return; }
     const result = await signInWithPasswordOnly(password);
     if (!result.ok) { triggerError(result.error); return; }
@@ -229,7 +248,18 @@ function LoginPage() {
 
           <div className="relative bg-card/90 backdrop-blur-xl border border-border/60 rounded-2xl shadow-[0_24px_64px_-16px_oklch(0.2_0.04_60/0.2)] p-7">
 
-            {changingRestaurant ? (
+            {!configReady ? (
+              <div className="text-center text-sm text-muted-foreground" role="status">
+                {configError ? (
+                  <>
+                    <p>{t("Could not reach the server.", "ከአገልጋዩ ጋር መገናኘት አልተቻለም።")}</p>
+                    <button type="button" onClick={() => setConfigAttempt((n) => n + 1)} className="mt-3 underline">
+                      {t("Try again", "እንደገና ይሞክሩ")}
+                    </button>
+                  </>
+                ) : t("Loading…", "በመጫን ላይ…")}
+              </div>
+            ) : multiRestaurantEnabled && changingRestaurant ? (
               <>
                 <div className="mb-7 text-center">
                   <h1 className="font-display text-2xl font-semibold leading-tight">
@@ -372,7 +402,7 @@ function LoginPage() {
                 {t("Sign in", "ይግቡ")}
               </button>
             </form>
-            <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            {multiRestaurantEnabled && <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
               <Icons.Store className="size-3.5" />
               <span className="font-mono">{restaurantCode}</span>
               <span aria-hidden>·</span>
@@ -383,7 +413,7 @@ function LoginPage() {
               >
                 {t("Change restaurant", "ምግብ ቤት ቀይር")}
               </button>
-            </div>
+            </div>}
             </>
             )}
           </div>

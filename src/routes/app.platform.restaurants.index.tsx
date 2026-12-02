@@ -21,6 +21,8 @@ import { api, normalizeTenantSlug } from "@/lib/backend/http";
 import { BRAND_NAME } from "@/lib/brand";
 import { formatETB } from "@/lib/ethiopic";
 import { toast } from "@/lib/toast";
+import { RestaurantMode } from "@/components/platform/restaurant-mode";
+import type { PlatformSettings } from "@/lib/backend/platform-settings";
 
 type Search = { new?: boolean };
 
@@ -51,13 +53,16 @@ function RestaurantsPage() {
   const [codeTouched, setCodeTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const { restaurants: rows } = await api<{ restaurants: Restaurant[] }>(
-        "/platform/restaurants",
-      );
+      const [{ restaurants: rows }, config] = await Promise.all([
+        api<{ restaurants: Restaurant[] }>("/platform/restaurants"),
+        api<PlatformSettings>("/platform/settings"),
+      ]);
       setRestaurants(rows);
+      setSettings(config);
       setLoadError("");
     } catch (error) {
       setLoadError(errorText(error, "Could not load restaurants."));
@@ -227,6 +232,7 @@ function RestaurantsPage() {
           <button
             type="button"
             onClick={() => (creating ? closeForm() : setCreating(true))}
+            disabled={!settings?.multiRestaurantEnabled}
             className={primaryButtonClass}
           >
             {creating ? <Icons.X className="size-4" /> : <Icons.Plus className="size-4" />}
@@ -235,7 +241,9 @@ function RestaurantsPage() {
         }
       />
 
-      {creating && (
+      {settings && <RestaurantMode settings={settings} onChange={setSettings} />}
+
+      {creating && settings?.multiRestaurantEnabled && (
         <Card>
           <form onSubmit={createRestaurant} className="grid gap-4">
             <div>

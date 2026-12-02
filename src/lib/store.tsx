@@ -621,6 +621,7 @@ function resolveOrderLineStation(
 }
 
 function mergeStationTickets(tickets: StationTicket[]) {
+  const idCounts = new Map<string, number>();
   return tickets.reduce<StationTicket[]>((rows, ticket) => {
     // Never fold fresh slips into already-printed ones — add-ons need their own Bono.
     const existing = rows.find(
@@ -631,12 +632,13 @@ function mergeStationTickets(tickets: StationTicket[]) {
         item.sentAt === ticket.sentAt,
     );
     if (!existing) {
-      const idTaken = rows.some((row) => row.id === ticket.id);
+      const count = (idCounts.get(ticket.id) ?? 0) + 1;
+      idCounts.set(ticket.id, count);
       return [
         ...rows,
         {
           ...ticket,
-          id: idTaken ? `${ticket.id}-${rows.length}` : ticket.id,
+          id: count > 1 ? `${ticket.id}-${count}` : ticket.id,
           items: ticket.items.map((item) => ({ ...item })),
         },
       ];

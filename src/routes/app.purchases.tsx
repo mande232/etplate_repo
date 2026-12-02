@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { StockManagementPage } from "@/routes/app.stock-management";
+import { StockManagementPage } from "@/components/stock/stock-management-page";
 
 export const Route = createFileRoute("/app/purchases")({
   component: PurchasesRoute,
