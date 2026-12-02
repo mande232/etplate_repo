@@ -834,12 +834,20 @@ async function runGatewayWorker() {
     console.warn(`[gateway] live push disconnected (${reason}) — using fast poll`);
     pushConnected = false;
     schedulePoll();
-    // Token expiry disconnects from the server side; reconnect with a fresh token.
-    if (reason === "io server disconnect") socket.connect();
+    // Reconnect on any server-side or transport disconnect.
+    if (reason !== "io client disconnect") {
+      setTimeout(() => {
+        if (!socket.connected) socket.connect();
+      }, 5_000);
+    }
   });
-  socket.on("connect_error", () => {
+  socket.on("connect_error", (err) => {
+    console.warn(`[gateway] live push error (${err?.message}) — retrying`);
     pushConnected = false;
-    setTimeout(() => socket.connect(), 5_000);
+    schedulePoll();
+    setTimeout(() => {
+      if (!socket.connected) socket.connect();
+    }, 5_000);
   });
   socket.on("db:change", (change) => {
     if (change.event === "RESYNC") return requestProcess();

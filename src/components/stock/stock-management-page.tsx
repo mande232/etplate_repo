@@ -15,6 +15,9 @@ import { StaffConsumptionDashboardPanel } from "@/components/stock/staff-consump
 import { StockNavTabs } from "@/components/stock/stock-shell";
 import { Card, Chip, Stat } from "@/components/ui-kit";
 import { StockWorkspaceHeader } from "@/components/stock/stock-workspace-header";
+import { PosStockIntegrationButton } from "@/components/stock/pos-stock-integration-button";
+import { POS_STOCK_INTEGRATION_ROLES } from "@/lib/pos-stock-integration";
+import { syncBackendMenuItems } from "@/lib/backend/pos-backend";
 import { countBarStockDrinkItems } from "@/lib/bar-stock-view";
 import { findStoreIssueVoucherForRequest } from "@/lib/store-issue-voucher-utils";
 import {
@@ -45,7 +48,7 @@ import {
 import { isKitchenManagedRecipe } from "@/lib/kitchen-ops";
 import { useScopedStockModule, type ScopedStockModule } from "@/lib/inventory-scoped-module";
 import { useAuth, canManageStaffConsumption } from "@/lib/auth-context";
-import type { Supplier } from "@/lib/demo-data";
+import type { MenuItem, Supplier } from "@/lib/demo-data";
 import { recipeLineFromStockItem, suggestRecipeFromMenuItem } from "@/lib/recipe-suggestions";
 import {
   formatDashboardMoney,
@@ -1827,6 +1830,19 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
           actions={
             <>
               <MoneyVisibilityToggle hidden={hideMoney} onToggle={toggleHideMoney} t={t} />
+              {POS_STOCK_INTEGRATION_ROLES.includes(user.role) ? (
+                <PosStockIntegrationButton
+                  menuItems={store.menuItems}
+                  stockItems={stockModule.items}
+                  balances={stockModule.balances}
+                  saveStockItem={stockModule.saveItem}
+                  saveMenuLinks={async (links: MenuItem[]) => {
+                    await syncBackendMenuItems(links);
+                    const byId = new Map(links.map((item) => [item.id, item]));
+                    store.setMenuItems((prev) => prev.map((item) => byId.get(item.id) ?? item));
+                  }}
+                />
+              ) : null}
               {canManageStockMaster ? (
                 <button
                   onClick={() => setEditingItem(emptyItem(defaultStockMasterLocation(access)))}

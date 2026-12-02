@@ -338,7 +338,8 @@ function StationColumn({
     .sort(
       (a, b) =>
         STATUS_RANK[a.ticket.status] - STATUS_RANK[b.ticket.status] ||
-        a.ticket.sentAt.localeCompare(b.ticket.sentAt),
+        // Tickets saved by older clients or imports may lack sentAt; never crash the board.
+        (a.ticket.sentAt ?? "").localeCompare(b.ticket.sentAt ?? ""),
     );
 
   const newTickets = stationTickets.filter(({ ticket }) => ticket.status === "NEW");
