@@ -2234,33 +2234,33 @@ function POS() {
 
       {!showPrinterSetupGate ? (
       <>
-      <div className="mb-3 grid grid-cols-4 gap-1.5 sm:gap-2 xl:grid-cols-5">
+      <div className="mb-3 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           type="button"
-          className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-left transition-colors active:scale-[0.98] sm:p-2.5"
+          className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-xs transition-colors active:scale-[0.98]"
         >
-          <div className="text-[9px] uppercase tracking-wide text-muted-foreground sm:text-[10px]">{t("Waiting", "በመጠባበቅ")}</div>
-          <div className="mt-0.5 font-display text-lg font-semibold sm:text-xl">{pendingCashierOrders.length}</div>
+          <span className="text-muted-foreground">{t("Waiting", "በመጠባበቅ")}</span>
+          <span className="font-semibold">{pendingCashierOrders.length}</span>
         </button>
-        <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-2 text-left sm:p-2.5">
-          <div className="text-[9px] uppercase tracking-wide text-muted-foreground sm:text-[10px]">{t("Open", "ክፍት")}</div>
-          <div className="mt-0.5 font-display text-lg font-semibold sm:text-xl">{visibleOpenOrders.length}</div>
+        <div className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 text-xs">
+          <span className="text-muted-foreground">{t("Open", "ክፍት")}</span>
+          <span className="font-semibold">{visibleOpenOrders.length}</span>
         </div>
-        <div className="rounded-lg border border-orange-500/30 bg-orange-500/5 p-2 text-left sm:p-2.5">
-          <div className="text-[9px] uppercase tracking-wide text-muted-foreground sm:text-[10px]">{t("Tables", "ጠረጴዛ")}</div>
-          <div className="mt-0.5 font-display text-lg font-semibold sm:text-xl">{occupiedInArea}</div>
+        <div className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-orange-500/30 bg-orange-500/5 px-2 py-1 text-xs">
+          <span className="text-muted-foreground">{t("Tables", "ጠረጴዛ")}</span>
+          <span className="font-semibold">{occupiedInArea}</span>
         </div>
         <button
           type="button"
           onClick={() => setMobileCartOpen(true)}
-          className="rounded-lg border border-ember/30 bg-ember/5 p-2 text-left transition-colors active:scale-[0.98] sm:p-2.5 lg:pointer-events-none"
+          className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-ember/30 bg-ember/5 px-2 py-1 text-xs transition-colors active:scale-[0.98] lg:pointer-events-none"
         >
-          <div className="text-[9px] uppercase tracking-wide text-muted-foreground sm:text-[10px]">{t("Cart", "ትዕዛዝ")}</div>
-          <div className="mt-0.5 truncate font-display text-base font-semibold sm:text-lg">{formatOrderQty(cartLineCount)} · {formatETB(subtotal).replace("ETB ", "")}</div>
+          <span className="text-muted-foreground">{t("Cart", "ትዕዛዝ")}</span>
+          <span className="font-semibold">{formatOrderQty(cartLineCount)} · {formatETB(subtotal).replace("ETB ", "")}</span>
         </button>
-        <div className="col-span-4 hidden rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5 text-left xl:col-span-1 xl:block">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("Cart total", "የትዕዛዝ ድምር")}</div>
-          <div className="mt-0.5 truncate font-display text-lg font-semibold">{formatETB(subtotal)}</div>
+        <div className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2 py-1 text-xs">
+          <span className="text-muted-foreground">{t("Cart total", "የትዕዛዝ ድምር")}</span>
+          <span className="font-semibold">{formatETB(subtotal)}</span>
         </div>
       </div>
 
