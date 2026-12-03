@@ -21,6 +21,7 @@ import {
   type RestaurantProfile,
 } from "../brand";
 import type { GuestOrderRequest } from "../guest-ordering";
+import { resolveOrderSnapshot } from "../order-snapshot.ts";
 import {
   api,
   ApiError,
@@ -251,6 +252,7 @@ export type BackendSnapshot = {
   menuCategories: string[];
   tables: Table[];
   orders: Order[];
+  deletedOrderIds: string[];
   stations: string[];
   stock: StockItem[];
   suppliers: Supplier[];
@@ -919,6 +921,7 @@ async function loadRestaurantProfileRecord() {
 
 export async function loadBackendSnapshot(options?: {
   only?: readonly string[];
+  knownOrderIds?: readonly string[];
 }): Promise<Partial<BackendSnapshot> | null> {
   if (!isBackendConfigured) return null;
   const only = options?.only;
@@ -950,9 +953,20 @@ export async function loadBackendSnapshot(options?: {
     load(
       "orders",
       "orders",
-      () => api<{ rows: OrderRow[] }>("/orders/live", { query: { closedSinceDays: SNAPSHOT_CLOSED_DAYS } }),
-      ({ rows }) => {
+      async () => {
+        const { rows } = await api<{ rows: OrderRow[] }>("/orders/live", {
+          query: { closedSinceDays: SNAPSHOT_CLOSED_DAYS },
+        });
+        return resolveOrderSnapshot(rows, options?.knownOrderIds ?? [], async (ids) => {
+          const result = await api<{ rows: OrderRow[] }>("/orders/lookup", {
+            method: "POST", body: { ids },
+          });
+          return result.rows;
+        });
+      },
+      ({ rows, deletedIds }) => {
         snapshot.orders = rows.map(orderFromRow);
+        snapshot.deletedOrderIds = deletedIds;
       },
     ),
     load("production_stations", "stations", () => catalogRows<{ name: string }>("stations"), (rows) => {

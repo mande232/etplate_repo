@@ -106,6 +106,7 @@ import type { GuestOrderRequest } from "./guest-ordering";
 import { getModuleRecordsSnapshot, replaceModuleRecords, setModuleRecordsSnapshot } from "./module-records";
 import { connectOrdersSocket, emitOrdersSocketEvent, subscribeOrdersSocket } from "./orders-realtime";
 import { mergeOrder3, newOrderLineId, sameValue, takeRemoteOrder } from "./order-merge";
+import { pruneDeletedOrders } from "./order-snapshot.ts";
 import { showError } from "./toast";
 import { assignedWaiterMatches, waiterCannotUseTableReason } from "./waiter-identity";
 import {
@@ -2258,7 +2259,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const { ensureAccessToken } = await import("./backend/session");
         await ensureAccessToken();
         const profileRevision = restaurantProfileRevisionRef.current;
-        const snapshot = await loadBackendSnapshot(only?.length ? { only } : undefined);
+        const ordersAtStart = new Map(latestStateRef.current.orders.map((order) => [order.id, order]));
+        const basesAtStart = new Map(orderBaseRef.current);
+        const snapshot = await loadBackendSnapshot({
+          only: only?.length ? only : undefined,
+          knownOrderIds: [...ordersAtStart.keys()],
+        });
         if (!active || !snapshot) return;
 
         const latest = latestStateRef.current;
@@ -2303,10 +2309,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...item,
           station: resolveProductionStation(item, nextStations),
         }));
-        // The live snapshot is partial (open + recently closed): older history stays.
-        // Newer server copies replace local ones; unsaved local edits are merged on top.
+        // Missing cached ids were checked outside the live feed's history window.
+        // Protect writes/live updates received while that check was in flight.
+        const protectedIds = new Set(pendingOrdersWritesRef.current.keys());
+        for (const order of latest.orders) {
+          if (
+            ordersAtStart.get(order.id) !== order ||
+            basesAtStart.get(order.id) !== orderBaseRef.current.get(order.id)
+          ) protectedIds.add(order.id);
+        }
+        const retainedOrders = pruneDeletedOrders(
+          latest.orders, snapshot.deletedOrderIds ?? [], protectedIds,
+        );
+        for (const id of snapshot.deletedOrderIds ?? []) {
+          if (!protectedIds.has(id)) orderBaseRef.current.delete(id);
+        }
+        // Existing history and unsaved edits remain; confirmed deletions also
+        // leave localStorage when nextOrders is saved below.
         const nextOrders = normalizeStationOrders(
-          snapshot.orders ? mergeRemoteOrders(latest.orders, snapshot.orders) : latest.orders,
+          snapshot.orders ? mergeRemoteOrders(retainedOrders, snapshot.orders) : latest.orders,
           nextStations,
           routedMenuItems,
         );
@@ -2569,9 +2590,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
 
     function handleVisibility() {
-      if (document.visibilityState === "visible" && missedWhileHidden) {
+      if (document.visibilityState === "visible") {
+        const needsFullRefresh = missedWhileHidden;
         missedWhileHidden = false;
-        void runHydrate();
+        // Direct database deletions do not emit the API's realtime events.
+        void runHydrate(needsFullRefresh ? undefined : ["orders"]);
       }
     }
 
