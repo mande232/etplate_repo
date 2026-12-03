@@ -87,6 +87,8 @@ export function setTenantSlug(slug: string) {
   } catch {
     // Storage blocked: the code is asked again next time.
   }
+  // Lets the install links (manifest, home-screen icon) follow the restaurant.
+  window.dispatchEvent(new Event("ep:tenant-changed"));
 }
 
 /** Storage keys that belong to the device, not to a restaurant. */

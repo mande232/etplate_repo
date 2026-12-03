@@ -8,6 +8,7 @@ import { lookupRestaurant } from "@/lib/backend/pos-backend";
 import { getTenantSlug, hasChosenTenant, normalizeTenantSlug, setTenantSlug } from "@/lib/backend/http";
 import { loadPublicConfig } from "@/lib/backend/platform-settings";
 import { PwaInstallButton } from "@/components/pwa-provider";
+import { showSuccess } from "@/lib/toast";
 
 export const Route = createFileRoute("/login")({ component: LoginPage });
 
@@ -85,6 +86,24 @@ function LoginPage() {
     return () => { cancelled = true; };
   }, [configAttempt]);
 
+  useEffect(() => {
+    if (!configReady || !restaurantCode || changingRestaurant) return;
+    let active = true;
+    const refreshProfile = () => {
+      if (document.visibilityState !== "visible") return;
+      void lookupRestaurant(restaurantCode).then(
+        (found) => { if (active && found) setRestaurantProfile(found.profile); },
+        (error) => console.warn("Could not refresh restaurant branding", error),
+      );
+    };
+    // Pick up branding saved on another tab/device when returning to sign-in.
+    window.addEventListener("focus", refreshProfile);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshProfile);
+    };
+  }, [configReady, restaurantCode, changingRestaurant]);
+
   async function handleRestaurantCode(e: React.FormEvent) {
     e.preventDefault();
     const code = normalizeTenantSlug(codeInput);
@@ -124,6 +143,11 @@ function LoginPage() {
     if (!password.trim()) { triggerError(t("Enter your password.", "የይለፍ ቃል ያስገቡ።")); return; }
     const result = await signInWithPasswordOnly(password);
     if (!result.ok) { triggerError(result.error); return; }
+    const name = result.user.name?.trim();
+    showSuccess(
+      t("Logged in successfully", "በተሳካ ሁኔታ ገብተዋል"),
+      name ? t(`Welcome, ${name}`, `እንኳን ደህና መጡ፣ ${name}`) : undefined,
+    );
     navigate({ to: "/app" });
   }
 

@@ -15,15 +15,6 @@ export interface RestaurantProfile {
   receiptFooter?: string;
 }
 
-/**
- * Former built-in logos. They were saved into restaurant profiles as the
- * default, so a stored copy still means "no logo chosen".
- */
-const REMOVED_DEFAULT_LOGO_URLS = new Set([
-  "https://res.cloudinary.com/djwboszae/image/upload/v1782558349/Picsart_25-05-01_16-26-33-344_dfrbac.jpg",
-  "https://res.cloudinary.com/djwboszae/image/upload/v1782221636/TA_qrmf8d.png",
-]);
-
 /** The platform (software) name. Each restaurant shows its own name from its profile. */
 export const PLATFORM_NAME = "EthioPlate";
 
@@ -50,17 +41,12 @@ export const BRAND_ADDRESS = DEFAULT_RESTAURANT_PROFILE.address;
 export const BRAND_TIN = DEFAULT_RESTAURANT_PROFILE.tin;
 export const BRAND_VAT_REG_NO = DEFAULT_RESTAURANT_PROFILE.vatRegNo;
 
-function resolveLogoUrl(logoUrl?: string) {
-  const trimmed = logoUrl?.trim() ?? "";
-  return REMOVED_DEFAULT_LOGO_URLS.has(trimmed) ? "" : trimmed;
-}
-
 export function normalizeRestaurantProfile(profile: Partial<RestaurantProfile>): RestaurantProfile {
   return {
     name: profile.name?.trim() || DEFAULT_RESTAURANT_PROFILE.name,
     shortName: profile.shortName?.trim() || DEFAULT_RESTAURANT_PROFILE.shortName,
     tagline: profile.tagline?.trim() || DEFAULT_RESTAURANT_PROFILE.tagline,
-    logoUrl: resolveLogoUrl(profile.logoUrl),
+    logoUrl: profile.logoUrl?.trim() ?? "",
     address: profile.address?.trim() || DEFAULT_RESTAURANT_PROFILE.address,
     tin: profile.tin?.trim() || DEFAULT_RESTAURANT_PROFILE.tin,
     vatRegNo: profile.vatRegNo?.trim() || DEFAULT_RESTAURANT_PROFILE.vatRegNo,
@@ -82,12 +68,7 @@ export function loadRestaurantProfile(): RestaurantProfile {
     if (!raw) return DEFAULT_RESTAURANT_PROFILE;
 
     const parsed = JSON.parse(raw) as Partial<RestaurantProfile>;
-    const profile = normalizeRestaurantProfile(parsed);
-    // Drop a former built-in logo that was stored as the default.
-    if (parsed.logoUrl?.trim() !== profile.logoUrl) {
-      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-    }
-    return profile;
+    return normalizeRestaurantProfile(parsed);
   } catch {
     return DEFAULT_RESTAURANT_PROFILE;
   }

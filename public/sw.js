@@ -1,5 +1,5 @@
 // Bump this version when changing the offline page or install icons.
-const CACHE_NAME = "ethioplate-pwa-v1";
+const CACHE_NAME = "ethioplate-pwa-v2";
 const PUBLIC_FILES = [
   "/offline.html",
   "/icons/icon-192.png",

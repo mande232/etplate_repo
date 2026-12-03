@@ -25,8 +25,9 @@ import {
 import { createStaff, deactivateStaff, listStaff, toAuthUser, updateStaff } from "../lib/backend/auth";
 import { Toaster } from "../components/ui/sonner";
 import { installRestaurantSwitchGuard } from "../lib/restaurant-switch";
-import { StoreProvider } from "@/lib/store";
+import { StoreProvider, useStore } from "@/lib/store";
 import { PwaProvider } from "@/components/pwa-provider";
+import { applyRestaurantInstallLinks, TENANT_CHANGED_EVENT } from "@/lib/pwa-install-links";
 import {
   restorePosPrinterLocalStorage,
   snapshotPosPrinterLocalStorage,
@@ -385,6 +386,7 @@ function RootComponent() {
         <QueryClientProvider client={queryClient}>
           <PwaProvider>
             <StoreProvider>
+              <RestaurantInstallLinks />
               <Outlet />
             </StoreProvider>
           </PwaProvider>
@@ -393,4 +395,16 @@ function RootComponent() {
       </AuthContext.Provider>
     </LangContext.Provider>
   );
+}
+
+/** Keeps the install manifest and icons on this device's restaurant (name and logo). */
+function RestaurantInstallLinks() {
+  const logoUrl = useStore().restaurantProfile.logoUrl;
+  useEffect(() => {
+    applyRestaurantInstallLinks(logoUrl);
+    const onTenantChanged = () => applyRestaurantInstallLinks(logoUrl);
+    window.addEventListener(TENANT_CHANGED_EVENT, onTenantChanged);
+    return () => window.removeEventListener(TENANT_CHANGED_EVENT, onTenantChanged);
+  }, [logoUrl]);
+  return null;
 }

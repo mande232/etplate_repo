@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import * as Icons from "lucide-react";
-import { useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Card, Chip, PageHeader, Stat } from "@/components/ui-kit";
 import {
   formatDashboardMoney,
@@ -22,14 +22,16 @@ import {
   buildWaiterClosingRecord,
   buildWaiterClosingSheet,
   hasWaiterClosedToday,
+  isVoidedClosingOrder,
   summarizeWaiterDay,
   todayWaiterClosing,
   waiterClosingBlockers,
+  waiterDayOpenBills,
+  waiterDayOrders,
   type WaiterClosingRecord,
   type WaiterClosingSheet,
   type WaiterDaySummary,
 } from "@/lib/waiter-ops";
-import { openBillsOwnedByWaiter } from "@/lib/waiter-bill-transfer";
 import { assignedWaiterMatches } from "@/lib/waiter-identity";
 import { canRequestReturnOrder } from "@/lib/orders-ops";
 
@@ -123,10 +125,15 @@ export function WaiterClosingBillModal({
   const t = (en: string, am: string) => (lang === "am" ? am : en);
   const money = (value: number) => (hideMoney ? "*****" : formatETB(value));
   const heading = restaurantName.trim() || "Ethio Plate";
+  const voidedOrders = sheet.orders.filter(isVoidedClosingOrder);
+  const voidedTotal = voidedOrders.reduce((sum, order) => sum + order.total, 0);
   const tableGroups = sheet.tables.map((table) => {
     const label = tableLabel(table.area, table.tableNumber);
     const orders = sheet.orders.filter(
-      (order) => order.area === table.area && order.tableNumber === table.tableNumber,
+      (order) =>
+        !isVoidedClosingOrder(order) &&
+        order.area === table.area &&
+        order.tableNumber === table.tableNumber,
     );
     const items = new Map<string, { name: string; qty: number; amount: number }>();
     for (const order of orders) {
@@ -208,6 +215,56 @@ export function WaiterClosingBillModal({
             ))}
           </div>
         )}
+
+        <section className="mt-6 rounded-xl border border-destructive/30 p-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-destructive">
+              {t("Voided / cancelled", "የተሰረዙ / የተሻሩ")} ({voidedOrders.length})
+            </h3>
+            <span className="shrink-0 font-mono text-sm font-semibold text-destructive">
+              {money(voidedTotal)}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t("Not counted in sales.", "በሽያጭ ውስጥ አይቆጠርም።")}
+          </p>
+          {voidedOrders.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t("No voided or cancelled orders.", "የተሰረዘ ወይም የተሻረ ትዕዛዝ የለም።")}
+            </p>
+          ) : (
+            <div className="mt-2 space-y-3">
+              {voidedOrders.map((order) => (
+                <div key={order.id} className="border-t border-border pt-2">
+                  <div className="flex items-baseline justify-between gap-2 text-sm font-semibold">
+                    <span className="min-w-0">
+                      {order.orderNo} · {tableLabel(order.area, order.tableNumber)}
+                      <span className="ml-1.5 text-xs font-medium text-destructive">
+                        {order.status === "CANCELLED"
+                          ? t("Cancelled", "ተሰርዟል")
+                          : t("Voided items", "የተሰረዙ እቃዎች")}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-mono line-through">{money(order.total)}</span>
+                  </div>
+                  <div className="mt-1 space-y-1">
+                    {order.items.map((line, index) => (
+                      <div
+                        key={`${line.name}-${index}`}
+                        className="flex justify-between gap-3 text-sm text-muted-foreground"
+                      >
+                        <span className="min-w-0">
+                          {formatQty(line.qty)} {line.name}
+                        </span>
+                        <span className="shrink-0 font-mono">{money(line.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       <div className="border-t border-border p-3">
@@ -242,13 +299,24 @@ export function WaiterDashboard() {
   const [returnOrder, setReturnOrder] = useState<Order | null>(null);
   const [returnReason, setReturnReason] = useState("");
   const [returnBusy, setReturnBusy] = useState(false);
+  const [today, setToday] = useState(() => dateKey());
+
+  useEffect(() => {
+    const refreshDay = () => setToday(dateKey());
+    const timer = window.setInterval(refreshDay, 30_000);
+    window.addEventListener("focus", refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshDay);
+    };
+  }, []);
 
   const todayClosing = useMemo(() => {
     if (!user) return null;
-    return todayWaiterClosing(waiterClosings, user.name);
-  }, [user, waiterClosings]);
+    return todayWaiterClosing(waiterClosings, user.name, today);
+  }, [user, waiterClosings, today]);
 
-  const closedToday = Boolean(user && hasWaiterClosedToday(waiterClosings, user.name));
+  const closedToday = Boolean(user && hasWaiterClosedToday(waiterClosings, user.name, today));
   const branchPeriodStart = useMemo(
     () => resolveBranchDashboardPeriodStart(stockModule.closings),
     [stockModule.closings],
@@ -261,7 +329,7 @@ export function WaiterDashboard() {
 
   const waiterSalesSlice = useMemo(() => {
     if (!user) {
-      return buildDashboardTodaySlice([], [], [], stockModule.closings);
+      return buildDashboardTodaySlice([], [], [], stockModule.closings, { today });
     }
     const mine = store.salesRecords.filter(
       (row) =>
@@ -269,8 +337,8 @@ export function WaiterDashboard() {
         row.revenue > 0 &&
         row.waiter.trim().toLowerCase() === user.name.trim().toLowerCase(),
     );
-    return buildDashboardTodaySlice(mine, [], [], stockModule.closings);
-  }, [stockModule.closings, store.salesRecords, user]);
+    return buildDashboardTodaySlice(mine, [], [], stockModule.closings, { today });
+  }, [stockModule.closings, store.salesRecords, user, today]);
 
   const waiterDay = useMemo(() => {
     if (!user) return null;
@@ -278,7 +346,7 @@ export function WaiterDashboard() {
       store.orders,
       store.salesRecords,
       user.name,
-      undefined,
+      today,
       sessionAfter,
     );
     // Collected sales always follow the shared cash-up cutoff (same as cashier dashboard).
@@ -289,7 +357,7 @@ export function WaiterDashboard() {
       collectedReceipts: waiterSalesSlice.summary.receipts,
       itemsSold: waiterSalesSlice.summary.qty,
     };
-  }, [store.orders, store.salesRecords, user, sessionAfter, waiterSalesSlice]);
+  }, [store.orders, store.salesRecords, user, sessionAfter, waiterSalesSlice, today]);
 
   const liveSheet = useMemo(() => {
     if (!user || !waiterDay) return null;
@@ -299,22 +367,44 @@ export function WaiterDashboard() {
       waiterDay.date,
       sessionAfter,
       store.salesRecords,
+      store.storedReceipts,
     );
-  }, [store.orders, store.salesRecords, user, waiterDay, sessionAfter]);
+  }, [store.orders, store.salesRecords, store.storedReceipts, user, waiterDay, sessionAfter]);
 
   const displaySheet = useMemo(() => {
     if (closedToday && todayClosing?.sheet) return todayClosing.sheet;
     if (closedToday && user && waiterDay) {
       // Closed-day view: full day snapshot (not the post-close empty session).
-      return buildWaiterClosingSheet(store.orders, user.name, waiterDay.date, undefined, store.salesRecords);
+      return buildWaiterClosingSheet(
+        store.orders,
+        user.name,
+        waiterDay.date,
+        undefined,
+        store.salesRecords,
+        store.storedReceipts,
+      );
     }
     return liveSheet;
-  }, [closedToday, todayClosing, liveSheet, store.orders, store.salesRecords, user, waiterDay]);
+  }, [
+    closedToday,
+    todayClosing,
+    liveSheet,
+    store.orders,
+    store.salesRecords,
+    store.storedReceipts,
+    user,
+    waiterDay,
+  ]);
 
   const openBills = useMemo(() => {
     if (!user) return [];
-    return openBillsOwnedByWaiter(store.orders, user.name, { afterIso: sessionAfter });
-  }, [store.orders, user, sessionAfter]);
+    return waiterDayOpenBills(store.orders, user.name, today, sessionAfter);
+  }, [store.orders, user, sessionAfter, today]);
+
+  const todayOrders = useMemo(
+    () => user ? waiterDayOrders(store.orders, user.name, today, sessionAfter) : [],
+    [store.orders, user, today, sessionAfter],
+  );
 
   const mySalesToday = useMemo(() => {
     if (!user) return [];
@@ -369,7 +459,7 @@ export function WaiterDashboard() {
 
   const notifications = getNotificationsForUser(
     user,
-    store.orders,
+    todayOrders,
     stockModule.balances,
     stockModule.requests,
     stockModule.transfers,
@@ -379,7 +469,7 @@ export function WaiterDashboard() {
   );
   const alertCount = notifications.filter((item) => item.tone === "ember").length;
 
-  const readyCount = store.orders.filter(
+  const readyCount = todayOrders.filter(
     (order) =>
       !isFinalOrderStatus(order.status) &&
       (assignedWaiterMatches(order.waiter, user) || assignedWaiterMatches(order.orderedByWaiter, user)) &&
@@ -451,6 +541,7 @@ export function WaiterDashboard() {
         waiterDay.date,
         undefined,
         store.salesRecords,
+        store.storedReceipts,
       );
       const record = buildWaiterClosingRecord(waiterDay, closingNote, sheet);
       setWaiterClosings((prev) => {
@@ -1077,6 +1168,7 @@ export function WaiterDashboard() {
               waiterDay.date,
               sessionAfter,
               store.salesRecords,
+              store.storedReceipts,
             )
           }
           frozen={closedToday}

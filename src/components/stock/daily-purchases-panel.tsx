@@ -13,19 +13,19 @@ import {
   activePurchaseCategories,
   buildDailyPurchaseReport,
   canEditDailyPurchase,
-  DAILY_PURCHASE_FUNDING_SOURCES,
-  DAILY_PURCHASE_PAYMENT_METHODS,
   DAILY_PURCHASE_STATUSES,
   DAILY_PURCHASE_UNITS,
   documentTotal,
   emptyPurchaseLine,
   filterDailyPurchases,
+  isMiscellaneousCategory,
   isStockTrackedCategory,
   isSupplierLoanFunding,
   lineTotal,
   normalizeFundingSource,
   summarizeDailyPurchases,
   summarizePettyCashWithSales,
+  validatePurchaseLines,
   type DailyPurchaseCategoryRecord,
   type DailyPurchaseDocument,
   type DailyPurchaseFundingSource,
@@ -48,6 +48,25 @@ import {
   type StockManagedItem,
 } from "@/lib/stock-management";
 import { showError } from "@/lib/toast";
+
+type PayChoice = DailyPurchasePaymentMethod | "Credit";
+
+const PAY_CHOICES: Array<{ key: PayChoice; en: string; am: string; icon: Icons.LucideIcon }> = [
+  { key: "Cash", en: "Cash", am: "ጥሬ ገንዘብ", icon: Icons.Banknote },
+  { key: "Telebirr", en: "Telebirr", am: "ቴሌብር", icon: Icons.Smartphone },
+  { key: "Bank", en: "Bank", am: "ባንክ", icon: Icons.Landmark },
+  { key: "Credit", en: "On credit (pay later)", am: "በብድር (በኋላ ክፍያ)", icon: Icons.HandCoins },
+];
+
+/** One choice covers both stored fields: credit is a supplier loan, the rest are paid from petty cash. */
+function payChoiceOf(form: Pick<PurchaseFormState, "paymentMethod" | "fundingSource">): PayChoice {
+  return isSupplierLoanFunding(form.fundingSource) ? "Credit" : form.paymentMethod;
+}
+
+function applyPayChoice(form: PurchaseFormState, choice: PayChoice): PurchaseFormState {
+  if (choice === "Credit") return { ...form, fundingSource: "Supplier Loan", cashAdvanceId: "" };
+  return { ...form, paymentMethod: choice, fundingSource: "Direct Payment", cashAdvanceId: "" };
+}
 
 type PanelView = "today" | "history" | "money" | "reports" | "setup";
 type MoneyTab = "petty-cash" | "advances";
@@ -269,6 +288,41 @@ export function DailyPurchasesPanel({
       return { ...prev, lines };
     });
   }
+
+  const otherCategories = categories.filter((row) => !isStockTrackedCategory(row.name, settings));
+  const defaultStockCategory =
+    categories.find((row) => isStockTrackedCategory(row.name, settings))?.name ?? "Regular Inventory";
+  const defaultOtherCategory =
+    otherCategories.find((row) => isMiscellaneousCategory(row.name))?.name ??
+    otherCategories.at(-1)?.name ??
+    "Miscellaneous / Other";
+
+  /** Typing a stock item's exact name links the line to it; anything else is a free-text item. */
+  function setLineItemText(index: number, text: string) {
+    const match = items.find((item) => item.name.trim().toLowerCase() === text.trim().toLowerCase());
+    if (match) {
+      const category = isStockTrackedCategory(form.lines[index]?.category ?? "", settings)
+        ? form.lines[index]!.category
+        : defaultStockCategory;
+      updateLine(index, { itemId: match.id, itemName: match.name, category });
+      return;
+    }
+    const current = form.lines[index]?.category ?? "";
+    updateLine(index, {
+      itemId: undefined,
+      itemName: text,
+      category: isStockTrackedCategory(current, settings) ? defaultOtherCategory : current,
+    });
+  }
+
+  const formProblem = (() => {
+    if (form.lines.every((line) => !line.itemName.trim())) return t("Add at least one item.", "ቢያንስ አንድ እቃ ይጨምሩ።");
+    if (isSupplierLoanFunding(form.fundingSource) && !form.supplierName.trim()) {
+      return t("Say who you bought from when buying on credit.", "በብድር ሲገዙ የተገዛበትን ይጻፉ።");
+    }
+    const problem = validatePurchaseLines(form.lines, settings);
+    return problem ? t(problem, problem) : null;
+  })();
 
   function exportReport(kind: "csv" | "xlsx" | "pdf") {
     const headers = ["Date", "Document", "Item", "Category", "Qty", "Unit", "Unit Price", "Total", "By", "Payment", "Status"];
@@ -594,151 +648,196 @@ export function DailyPurchasesPanel({
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent className={mobileSheetClass}>
           <DialogHeader className="shrink-0 pr-8 text-left">
-            <DialogTitle>{editing ? t("Edit Daily Purchase", "Edit") : t("Add Daily Purchase", "Add")}</DialogTitle>
+            <DialogTitle>{editing ? t("Edit Purchase", "ግዢ አስተካክል") : t("New Purchase", "አዲስ ግዢ")}</DialogTitle>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pb-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-              <Field label={t("Purchase Date", "Date")}>
-                <input className={fieldClass} type="date" value={form.purchaseDate} onChange={(event) => setForm({ ...form, purchaseDate: event.target.value })} />
-              </Field>
-              <Field
-                label={
-                  isSupplierLoanFunding(form.fundingSource)
-                    ? t("Supplier (required)", "አቅራቢ (አስፈላጊ)")
-                    : t("Supplier (optional)", "አቅራቢ")
-                }
-              >
-                <input className={fieldClass} list="daily-purchase-suppliers" value={form.supplierName} onChange={(event) => setForm({ ...form, supplierName: event.target.value })} />
-                <datalist id="daily-purchase-suppliers">
-                  {suppliers.map((name) => <option key={name} value={name} />)}
-                </datalist>
-              </Field>
-              <Field label={t("Purchased By", "By")}>
-                <input className={fieldClass} value={currentUserName} disabled />
-              </Field>
-              <Field label={t("Payment Method", "Payment")}>
-                <select className={fieldClass} value={form.paymentMethod} onChange={(event) => setForm({ ...form, paymentMethod: event.target.value as DailyPurchasePaymentMethod })}>
-                  {DAILY_PURCHASE_PAYMENT_METHODS.map((row) => <option key={row} value={row}>{row}</option>)}
-                </select>
-              </Field>
-              <Field label={t("Funding", "Funding")}>
-                <select
-                  className={fieldClass}
-                  value={normalizeFundingSource(form.fundingSource)}
-                  onChange={(event) =>
-                    setForm({
-                      ...form,
-                      fundingSource: event.target.value as DailyPurchaseFundingSource,
-                      cashAdvanceId: "",
-                    })
-                  }
-                >
-                  {DAILY_PURCHASE_FUNDING_SOURCES.map((row) => (
-                    <option key={row} value={row}>
-                      {row === "Supplier Loan"
-                        ? t("Supplier Loan (buy now, repay later)", "የአቅራቢ ብድር")
-                        : t("Direct Payment (from petty cash)", "ቀጥተኛ ክፍያ")}
-                    </option>
-                  ))}
-                </select>
-                {form.fundingSource === "Direct Payment" ? (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t("Available petty cash", "ያለ ጥሬ ገንዘብ")}:{" "}
-                    <span className="font-mono font-semibold text-teff">{formatETB(pettyCashAvailable)}</span>
-                    {" · "}
-                    {t("Approved purchases deduct from this balance.", "የጸደቁ ግዢዎች ከዚህ ይቀነሳሉ።")}
-                  </p>
-                ) : (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t(
-                      "Buy from the supplier on credit. After approval this is kept as a loan until a manager records repayment.",
-                      "ከአቅራቢ በብድር ይግዙ። ከጸደቀ በኋላ እንደ ብድር ይቆያል እስከ አስተዳዳሪ ክፍያ ድረስ።",
-                    )}
-                  </p>
-                )}
-              </Field>
-            </div>
-            <div className="space-y-3">
-              {form.lines.map((line, index) => (
-                <div key={line.id} className="rounded-xl border border-border p-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-7 gap-3">
-                  <Field label={t("Category", "Category")}>
-                    <select className={fieldClass} value={line.category} onChange={(event) => updateLine(index, { category: event.target.value, itemId: undefined })}>
-                      {categories.map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
-                    </select>
-                  </Field>
-                  {isStockTrackedCategory(line.category, settings) ? (
-                    <Field label={t("Stock item", "Item")}>
-                      <select className={fieldClass} value={line.itemId ?? ""} onChange={(event) => updateLine(index, { itemId: event.target.value })}>
-                        <option value="">{t("Select item", "Select")}</option>
-                        {items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                      </select>
-                    </Field>
-                  ) : (
-                    <Field label={t("Item Name", "Name")}>
-                      <input className={fieldClass} value={line.itemName} onChange={(event) => updateLine(index, { itemName: event.target.value })} />
-                    </Field>
-                  )}
-                  <Field label={t("Quantity", "Qty")}>
-                    <input className={fieldClass} type="number" min="0" step="0.001" inputMode="decimal" value={String(line.quantity)} onChange={(event) => updateLine(index, { quantity: Number(event.target.value) })} />
-                  </Field>
-                  <Field label={t("Unit", "Unit")}>
-                    <select className={fieldClass} value={String(line.unit)} onChange={(event) => updateLine(index, { unit: event.target.value })}>
-                      {DAILY_PURCHASE_UNITS.map((row) => <option key={row} value={row}>{row}</option>)}
-                    </select>
-                  </Field>
-                  <Field label={t("Unit Price (ETB)", "Price")}>
-                    <input className={fieldClass} type="number" min="0" step="0.01" inputMode="decimal" value={String(line.unitPrice)} onChange={(event) => updateLine(index, { unitPrice: Number(event.target.value) })} />
-                  </Field>
-                  <Field label={t("Total Amount", "Total")}>
-                    <input className={fieldClass} value={formatETB(line.totalAmount)} disabled />
-                  </Field>
-                  <div className="flex items-end">
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-5 pb-4">
+            <section className="space-y-2">
+              <div className="text-sm font-medium">{t("1. How did you pay?", "1. እንዴት ከፈሉ?")}</div>
+              <div className="grid grid-cols-2 gap-2">
+                {PAY_CHOICES.map((choice) => {
+                  const Icon = choice.icon;
+                  const active = payChoiceOf(form) === choice.key;
+                  return (
                     <button
+                      key={choice.key}
                       type="button"
-                      onClick={() => setForm((prev) => ({ ...prev, lines: prev.lines.filter((_, lineIndex) => lineIndex !== index) }))}
-                      className="h-11 md:h-10 px-3 rounded-lg border border-border text-sm text-destructive disabled:opacity-40 w-full xl:w-auto"
-                      disabled={form.lines.length === 1}
+                      aria-pressed={active}
+                      onClick={() => setForm(applyPayChoice(form, choice.key))}
+                      className={`min-h-16 rounded-xl border px-3 py-2 flex flex-col items-center justify-center gap-1 text-sm transition-colors ${
+                        active
+                          ? "border-ember bg-ember/10 text-ember font-semibold"
+                          : "border-border bg-card hover:bg-surface-2"
+                      }`}
                     >
-                      {t("Remove Item", "Remove")}
+                      <Icon className="size-5" />
+                      {t(choice.en, choice.am)}
                     </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {isSupplierLoanFunding(form.fundingSource) ? (
+                  t(
+                    "Bought on credit. After approval it is kept as a supplier loan until a manager records repayment.",
+                    "በብድር ተገዝቷል። ከጸደቀ በኋላ አስተዳዳሪ ክፍያ እስኪመዘግብ ድረስ እንደ የአቅራቢ ብድር ይቆያል።",
+                  )
+                ) : (
+                  <>
+                    {t("Paid from petty cash", "ከጥሬ ገንዘብ ተከፍሏል")} ·{" "}
+                    {t("available", "ያለ")}{" "}
+                    <span className="font-mono font-semibold text-teff">{formatETB(pettyCashAvailable)}</span>
+                  </>
+                )}
+              </p>
+            </section>
+
+            <Field
+              label={
+                isSupplierLoanFunding(form.fundingSource)
+                  ? t("Bought from (required)", "የተገዛበት (አስፈላጊ)")
+                  : t("Bought from (optional)", "የተገዛበት (አማራጭ)")
+              }
+            >
+              <input
+                className={fieldClass}
+                list="daily-purchase-suppliers"
+                placeholder={t("e.g. Merkato shop, Abebe wholesale", "ለምሳሌ መርካቶ ሱቅ")}
+                value={form.supplierName}
+                onChange={(event) => setForm({ ...form, supplierName: event.target.value })}
+              />
+              <datalist id="daily-purchase-suppliers">
+                {suppliers.map((name) => <option key={name} value={name} />)}
+              </datalist>
+            </Field>
+
+            <section className="space-y-2">
+              <div className="text-sm font-medium">{t("2. What did you buy?", "2. ምን ገዙ?")}</div>
+              <datalist id="daily-purchase-stock-items">
+                {items.map((item) => <option key={item.id} value={item.name} />)}
+              </datalist>
+              {form.lines.map((line, index) => {
+                const linkedToStock = Boolean(line.itemId);
+                return (
+                  <div key={line.id} className="rounded-xl border border-border p-3 space-y-3">
+                    <div className="flex gap-2">
+                      <input
+                        className={`${fieldClass} flex-1`}
+                        list="daily-purchase-stock-items"
+                        aria-label={t("Item name", "የእቃ ስም")}
+                        placeholder={t("Item name — type to search stock items", "የእቃ ስም — ከክምችት ይፈልጉ")}
+                        value={line.itemName}
+                        onChange={(event) => setLineItemText(index, event.target.value)}
+                      />
+                      {form.lines.length > 1 ? (
+                        <button
+                          type="button"
+                          aria-label={t("Remove item", "እቃ አስወግድ")}
+                          onClick={() => setForm((prev) => ({ ...prev, lines: prev.lines.filter((_, lineIndex) => lineIndex !== index) }))}
+                          className="h-11 md:h-10 w-11 md:w-10 shrink-0 rounded-lg border border-border text-muted-foreground hover:text-destructive inline-flex items-center justify-center"
+                        >
+                          <Icons.X className="size-4" />
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <Field label={t("Qty", "ብዛት")}>
+                        <input className={fieldClass} type="number" min="0" step="0.001" inputMode="decimal" value={String(line.quantity)} onChange={(event) => updateLine(index, { quantity: Number(event.target.value) })} />
+                      </Field>
+                      <Field label={t("Unit", "መለኪያ")}>
+                        <select className={fieldClass} value={String(line.unit)} onChange={(event) => updateLine(index, { unit: event.target.value })}>
+                          {DAILY_PURCHASE_UNITS.map((row) => <option key={row} value={row}>{row}</option>)}
+                        </select>
+                      </Field>
+                      <Field label={t("Price each (ETB)", "የአንዱ ዋጋ")}>
+                        <input className={fieldClass} type="number" min="0" step="0.01" inputMode="decimal" value={line.unitPrice ? String(line.unitPrice) : ""} onChange={(event) => updateLine(index, { unitPrice: Number(event.target.value) })} />
+                      </Field>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      {linkedToStock ? (
+                        <span className="inline-flex items-center gap-1 text-muted-foreground">
+                          <Icons.Package className="size-3.5" />
+                          {t("Stock item", "የክምችት እቃ")}
+                        </span>
+                      ) : line.itemName.trim() ? (
+                        <label className="inline-flex items-center gap-2 text-muted-foreground">
+                          {t("Type", "አይነት")}:
+                          <select
+                            className="h-8 rounded-md border border-border bg-card px-2 text-xs text-foreground"
+                            value={line.category}
+                            onChange={(event) => updateLine(index, { category: event.target.value })}
+                          >
+                            {otherCategories.map((row) => <option key={row.id} value={row.name}>{row.name}</option>)}
+                          </select>
+                        </label>
+                      ) : (
+                        <span />
+                      )}
+                      <span className="font-mono font-semibold">{formatETB(line.totalAmount)}</span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               <button
                 type="button"
-                onClick={() => setForm((prev) => ({ ...prev, lines: [...prev.lines, emptyPurchaseLine(prev.lines.at(-1)?.category ?? "Regular Inventory")] }))}
-                className="h-11 md:h-10 px-3 rounded-lg border border-border text-sm inline-flex items-center justify-center gap-2 w-full sm:w-auto"
+                onClick={() => setForm((prev) => ({ ...prev, lines: [...prev.lines, emptyPurchaseLine(defaultStockCategory)] }))}
+                className="h-11 md:h-10 px-3 rounded-xl border border-dashed border-border text-sm inline-flex items-center justify-center gap-2 w-full hover:bg-surface-2"
               >
                 <Icons.Plus className="size-4" />
-                {t("Add Another Item", "Add item")}
+                {t("Add another item", "ሌላ እቃ ጨምር")}
               </button>
-            </div>
-            <Field label={t("Receipt Attachment (optional)", "Receipt")}>
-              <input
-                className={`${fieldClass} file:mr-3 file:border-0 file:bg-transparent file:text-sm`}
-                type="file"
-                accept="image/*,.pdf"
-                onChange={(event) => setForm({ ...form, receiptAttachmentName: event.target.files?.[0]?.name ?? "" })}
-              />
-              {form.receiptAttachmentName ? <div className="text-xs text-muted-foreground mt-1">{form.receiptAttachmentName}</div> : null}
-            </Field>
-            <Field label={t("Notes (optional)", "Notes")}>
-              <textarea className={`${fieldClass} h-24 py-2`} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
-            </Field>
+            </section>
+
+            <details className="group rounded-xl border border-border" open={Boolean(editing && (form.notes || form.receiptAttachmentName))}>
+              <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-3 text-sm font-medium">
+                {t("More details (date, receipt, notes)", "ተጨማሪ (ቀን፣ ደረሰኝ፣ ማስታወሻ)")}
+                <Icons.ChevronDown className="size-4 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-3 px-3 pb-3">
+                <Field label={t("Purchase date", "የግዢ ቀን")}>
+                  <input className={fieldClass} type="date" value={form.purchaseDate} onChange={(event) => setForm({ ...form, purchaseDate: event.target.value })} />
+                </Field>
+                <Field label={t("Receipt photo", "የደረሰኝ ፎቶ")}>
+                  <input
+                    className={`${fieldClass} file:mr-3 file:border-0 file:bg-transparent file:text-sm`}
+                    type="file"
+                    accept="image/*,.pdf"
+                    onChange={(event) => setForm({ ...form, receiptAttachmentName: event.target.files?.[0]?.name ?? "" })}
+                  />
+                  {form.receiptAttachmentName ? <div className="text-xs text-muted-foreground mt-1">{form.receiptAttachmentName}</div> : null}
+                </Field>
+                <Field label={t("Notes", "ማስታወሻ")}>
+                  <textarea className={`${fieldClass} h-20 py-2`} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+                </Field>
+              </div>
+            </details>
           </div>
           <div className="shrink-0 border-t border-border pt-3 mt-auto space-y-3 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-            <div className="text-sm text-muted-foreground">
-              {t("Overall total", "Total")}{" "}
-              <span className="font-mono font-semibold text-foreground">{formatETB(documentTotal(form.lines))}</span>
+            <div className="flex items-baseline justify-between">
+              <span className="text-sm text-muted-foreground">{t("Total", "ጠቅላላ")}</span>
+              <span className="font-mono text-xl font-semibold">{formatETB(documentTotal(form.lines))}</span>
             </div>
-            <DialogFooter className="gap-2 sm:justify-end p-0">
-              <button type="button" onClick={() => { onSaveDraft(form, editing ?? undefined); setFormOpen(false); }} className="h-11 md:h-10 px-4 rounded-lg border border-border text-sm font-medium w-full sm:w-auto">
-                {t("Save Draft", "Draft")}
-              </button>
-              <button type="button" onClick={() => { onSubmit(form, editing ?? undefined); setFormOpen(false); }} className="h-11 md:h-10 px-4 rounded-lg bg-ember text-ember-foreground text-sm font-semibold w-full sm:w-auto">
-                {t("Submit Purchase", "Submit")}
-              </button>
-            </DialogFooter>
+            {formProblem ? (
+              <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+                <Icons.CircleAlert className="size-4 shrink-0" />
+                {formProblem}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              disabled={Boolean(formProblem)}
+              onClick={() => { onSubmit(form, editing ?? undefined); setFormOpen(false); }}
+              className="h-12 md:h-11 w-full rounded-xl bg-ember text-ember-foreground text-sm font-semibold disabled:opacity-50"
+            >
+              {t("Submit for approval", "ለማጽደቅ ላክ")}
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(formProblem)}
+              onClick={() => { onSaveDraft(form, editing ?? undefined); setFormOpen(false); }}
+              className="h-10 w-full rounded-lg text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
+            >
+              {t("Save for later", "በኋላ ለመቀጠል አስቀምጥ")}
+            </button>
           </div>
         </DialogContent>
       </Dialog>

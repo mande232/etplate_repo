@@ -1,6 +1,7 @@
 import { isFinalOrderStatus, type Order, type SalesRecord } from "./demo-data.ts";
 import { dateKey, dateKeyFromDateTime, salesRecordTimestamp } from "./sales-analytics.ts";
 import { openBillsOwnedByWaiter } from "./waiter-bill-transfer.ts";
+import type { StoredReceipt } from "./stored-receipts.ts";
 
 export const WAITER_CLOSINGS_MODULE_KEY = "waiter-closings";
 
@@ -72,6 +73,11 @@ export type WaiterDaySummary = {
   itemsSold: number;
 };
 
+/** Cancelled orders and partial-void slips: shown on the sheet, never counted as sales. */
+export function isVoidedClosingOrder(order: Pick<WaiterClosingOrderRow, "status">) {
+  return order.status === "CANCELLED" || order.status === "VOIDED";
+}
+
 function namesMatch(left?: string | null, right?: string | null) {
   return (left ?? "").trim().toLowerCase() === (right ?? "").trim().toLowerCase();
 }
@@ -127,6 +133,20 @@ export function lastWaiterClosingToday(
   return todayWaiterClosing(closings, waiter, date);
 }
 
+/** Dashboard bills belong to the selected day, even before any cash-up exists. */
+export function waiterDayOpenBills(
+  orders: readonly Order[],
+  waiter: string,
+  date = dateKey(),
+  afterIso?: string,
+) {
+  return openBillsOwnedByWaiter(
+    orders.filter((order) => orderDateKey(order) === date),
+    waiter,
+    { afterIso },
+  );
+}
+
 function salesInWaiterSession(
   salesRecords: readonly SalesRecord[],
   waiter: string,
@@ -149,10 +169,11 @@ export function buildWaiterClosingSheet(
   date = dateKey(),
   afterIso?: string,
   salesRecords: readonly SalesRecord[] = [],
+  storedReceipts: readonly StoredReceipt[] = [],
 ): WaiterClosingSheet {
   const name = waiter.trim();
   const dayOrders = waiterDayOrders(orders, name, date, afterIso);
-  const openBills = openBillsOwnedByWaiter(orders, name, { afterIso });
+  const openBills = waiterDayOpenBills(orders, name, date, afterIso);
   const collectedSales = salesInWaiterSession(salesRecords, name, date, afterIso);
 
   // Prefer paid sales lines for the receipt body; fall back to day orders when sales are empty.
@@ -182,9 +203,10 @@ export function buildWaiterClosingSheet(
         byOrder.set(orderId, current);
       }
 
-      // Keep still-open bills on the sheet so waiters can see unfinished tables.
-      for (const order of openBills) {
-        if (byOrder.has(order.id)) continue;
+      // Keep still-open bills and cancelled orders on the sheet.
+      const cancelledOrders = dayOrders.filter((order) => order.status === "CANCELLED");
+      for (const order of [...openBills, ...cancelledOrders]) {
+        if (byOrder.has(order.id) && order.status !== "CANCELLED") continue;
         byOrder.set(order.id, {
           id: order.id,
           orderNo: order.orderNo,
@@ -228,8 +250,46 @@ export function buildWaiterClosingSheet(
       }));
   })();
 
+  // Partial voids leave the bill open; the removed lines only live in a stored
+  // "VOID-" receipt. A full cancel also writes one, but that order is already a
+  // CANCELLED row above, so skip its receipt to avoid listing it twice.
+  const cutoff = afterIso ? Date.parse(afterIso) : Number.NaN;
+  const cancelledRowIds = new Set(
+    orderRows.filter((row) => row.status === "CANCELLED").map((row) => row.id),
+  );
+  for (const stored of storedReceipts) {
+    const receipt = stored.receipt;
+    const isVoidSlip =
+      receipt.receiptNumber.startsWith("VOID-") || /^Void:/i.test(stored.returnReason ?? "");
+    if (!isVoidSlip || !namesMatch(stored.waiter, name)) continue;
+    const isFullCancelSlip =
+      receipt.orderStatusAtGeneration === "CANCELLED" || !receipt.receiptNumber.startsWith("VOID-");
+    if (isFullCancelSlip && cancelledRowIds.has(stored.orderId)) continue;
+    const time = receipt.generatedAt || stored.updatedAt;
+    if (dateKeyFromDateTime(time) !== date) continue;
+    if (Number.isFinite(cutoff) && !(Date.parse(time) > cutoff)) continue;
+    orderRows.push({
+      id: `void:${stored.id}`,
+      orderNo: stored.orderNo,
+      area: stored.area,
+      tableNumber: stored.tableNumber,
+      status: "VOIDED",
+      paymentStatus: stored.paymentStatus,
+      total: receipt.grandTotal,
+      time,
+      served: false,
+      items: stored.items.map((line) => ({
+        name: line.name,
+        qty: line.qty,
+        amount: line.unitPrice * line.qty,
+      })),
+    });
+  }
+  orderRows.sort((a, b) => a.time.localeCompare(b.time));
+
   const tablesMap = new Map<string, WaiterClosingTableRow>();
   for (const row of orderRows) {
+    if (isVoidedClosingOrder(row)) continue;
     const key = `${row.area}::${row.tableNumber}`;
     const current = tablesMap.get(key) ?? {
       area: row.area,
@@ -246,7 +306,7 @@ export function buildWaiterClosingSheet(
 
   const itemsMap = new Map<string, WaiterClosingLine>();
   for (const row of orderRows) {
-    if (row.status === "CANCELLED") continue;
+    if (isVoidedClosingOrder(row)) continue;
     for (const line of row.items) {
       const key = line.name.trim().toLowerCase();
       const current = itemsMap.get(key) ?? { name: line.name, qty: 0, amount: 0 };
@@ -288,7 +348,7 @@ export function summarizeWaiterDay(
 ): WaiterDaySummary {
   const name = waiter.trim();
   const dayOrders = waiterDayOrders(orders, name, date, afterIso);
-  const openBills = openBillsOwnedByWaiter(orders, name, { afterIso });
+  const openBills = waiterDayOpenBills(orders, name, date, afterIso);
   const collected = salesInWaiterSession(salesRecords, name, date, afterIso);
   const voidsReturns = dayOrders
     .filter((order) => order.status === "CANCELLED" || order.status === "RETURNED")

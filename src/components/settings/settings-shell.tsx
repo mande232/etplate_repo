@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import * as Icons from "lucide-react";
 import { DateRangePicker } from "@/components/date-range/date-range-picker";
 import { BranchesSettings } from "@/components/settings/branches-settings";
@@ -15,6 +15,7 @@ import {
 import { Card, Chip, PageHeader } from "@/components/ui-kit";
 import { useAuth } from "@/lib/auth-context";
 import { normalizeRestaurantProfile, type RestaurantProfile } from "@/lib/brand";
+import { showError, showSuccess } from "@/lib/toast";
 import {
   DEFAULT_TIMEZONE,
   formatClock,
@@ -117,6 +118,7 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
 
   const [profileDraft, setProfileDraft] = useState<RestaurantProfile>(store.restaurantProfile);
   const [savedProfile, setSavedProfile] = useState(store.restaurantProfile);
+  const previousProfile = useRef(store.restaurantProfile);
 
   const [localizationDraft, setLocalizationDraft] = useState(savedSettings.localization);
   const [calendarDraft, setCalendarDraft] = useState(savedSettings.calendar);
@@ -141,7 +143,12 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
   }, []);
 
   useEffect(() => {
-    setProfileDraft(store.restaurantProfile);
+    const previous = previousProfile.current;
+    previousProfile.current = store.restaurantProfile;
+    // Background refreshes must not discard a logo URL the user is editing.
+    setProfileDraft((draft) => JSON.stringify(draft) === JSON.stringify(previous)
+      ? store.restaurantProfile
+      : draft);
     setSavedProfile(store.restaurantProfile);
   }, [store.restaurantProfile]);
 
@@ -243,15 +250,15 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
   }
 
   async function saveSection() {
-    if (!canEdit || validationErrors.length > 0) return;
+    if (!canEdit || saving || validationErrors.length > 0) return;
     setSaving(true);
     try {
       if (section === "restaurant-profile") {
         const next = normalizeRestaurantProfile(profileDraft);
-        store.updateRestaurantProfile(next);
+        await store.updateRestaurantProfile(next);
         setProfileDraft(next);
         setSavedProfile(next);
-        let nextSettings = appendAuditEntry(systemSettings, {
+        const nextSettings = appendAuditEntry(systemSettings, {
           section,
           settingName: "restaurant-profile",
           previousValue: JSON.stringify(savedProfile),
@@ -260,9 +267,15 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
           changedByRole: role,
           branch: branchName,
         });
-        saveSystemSettings(nextSettings);
+        try {
+          saveSystemSettings(nextSettings);
+        } catch (error) {
+          // The restaurant profile is already saved on the server.
+          console.warn("Could not cache the restaurant profile audit entry", error);
+        }
         setSystemSettings(nextSettings);
         setSavedSettings(nextSettings);
+        showSuccess(t("Restaurant profile saved.", "የምግብ ቤቱ መረጃ ተቀምጧል።"));
       } else if (section === "localization") {
         persistSystemSection("localization", localizationDraft, "localization");
       } else if (section === "calendar-date") {
@@ -276,6 +289,11 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
       } else if (section === "shift") {
         persistSystemSection("shift", shiftDraft, "shift");
       }
+    } catch (error) {
+      showError(
+        t("Could not save settings. Please try again.", "ቅንብሮችን ማስቀመጥ አልተቻለም። እንደገና ይሞክሩ።"),
+        error instanceof Error ? error.message : undefined,
+      );
     } finally {
       setSaving(false);
     }

@@ -1402,8 +1402,16 @@ export type BackendRealtimeChange = {
 export function mapBackendRealtimeChange(table: string, event: string, raw: unknown): BackendRealtimeChange {
   const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   const deletedId = typeof row?.id === "string" ? row.id : undefined;
-  if (event === "DELETE") {
-    return { table, event, deletedId, menuCategoryName: typeof row?.name === "string" ? row.name : undefined };
+  // Soft deletes arrive as updates with active = false; to every list they are
+  // removals, never rows to show (treating them as upserts brought deleted
+  // menu items back on screen).
+  if (event === "DELETE" || row?.active === false) {
+    return {
+      table,
+      event: "DELETE",
+      deletedId,
+      menuCategoryName: typeof row?.name === "string" ? row.name : undefined,
+    };
   }
   if (!row) return { table, event };
   if (table === "menu_items") return { table, event, menuItem: menuItemFromRow(row as unknown as MenuItemRow) };

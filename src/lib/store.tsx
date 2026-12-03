@@ -250,7 +250,7 @@ interface AppStore {
   restaurantProfile: RestaurantProfile;
   realtimeStatus: BackendRealtimeStatus;
   lastRealtimeSyncAt?: string;
-  updateRestaurantProfile: (profile: RestaurantProfile) => void;
+  updateRestaurantProfile: (profile: RestaurantProfile) => Promise<void>;
   resetRestaurantProfile: () => void;
 
   // Menu
@@ -1736,6 +1736,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [lastRealtimeSyncAt, setLastRealtimeSyncAt] = useState<string | undefined>();
   const backendHydratedRef = useRef(!isBackendConfigured);
   const applyingBackendSnapshotRef = useRef(false);
+  const restaurantProfileRevisionRef = useRef(0);
   const hydrateInFlightRef = useRef(false);
   const hydrateQueuedRef = useRef(false);
   /** Local menu creates/edits waiting on DB confirmation — hydrate must not wipe these. */
@@ -2256,24 +2257,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         const { ensureAccessToken } = await import("./backend/session");
         await ensureAccessToken();
+        const profileRevision = restaurantProfileRevisionRef.current;
         const snapshot = await loadBackendSnapshot(only?.length ? { only } : undefined);
         if (!active || !snapshot) return;
 
         const latest = latestStateRef.current;
-        const remoteMenuItems = snapshot.menuItems ?? latest.menuItems;
+        // The server's active list is the menu. Keep only local writes still in
+        // flight on top of it; merging every locally cached item kept deleted
+        // items alive forever (and the next sync re-activated them).
+        // A failed fetch omits snapshot.menuItems, so the last known menu stays.
         const pendingWrites = pendingMenuWritesRef.current;
-        const remoteById = new Map(remoteMenuItems.map((item) => [item.id, item] as const));
-        const localById = new Map(latest.menuItems.map((item) => [item.id, item] as const));
-        const menuIds = new Set<string>([
-          ...remoteById.keys(),
-          ...localById.keys(),
-          ...pendingWrites.keys(),
-        ]);
-        const nextMenuItems = Array.from(menuIds, (id) => {
-          const pending = pendingWrites.get(id);
-          if (pending) return pending;
-          return remoteById.get(id) ?? localById.get(id)!;
-        });
+        const nextMenuItems = snapshot.menuItems
+          ? [
+              ...snapshot.menuItems.map((item) => pendingWrites.get(item.id) ?? item),
+              ...Array.from(pendingWrites.values()).filter(
+                (item) => !snapshot.menuItems!.some((remote) => remote.id === item.id),
+              ),
+            ]
+          : latest.menuItems;
         const remoteMenuCategories = uniqueTextValues([
           ...nextMenuItems.map((item) => item.category),
           ...(snapshot.menuCategories ?? latest.customMenuCategories),
@@ -2409,7 +2410,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           saveGuestOrderRequests(nextGuestOrderRequests);
         }
 
-        if (touch("restaurant_profile") || snapshot.restaurantProfile) {
+        if (
+          (touch("restaurant_profile") || snapshot.restaurantProfile) &&
+          profileRevision === restaurantProfileRevisionRef.current
+        ) {
           const profile = snapshot.restaurantProfile ?? latest.restaurantProfile;
           nextLatest.restaurantProfile = profile;
           setRestaurantProfile(profile);
@@ -2785,24 +2789,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
+  /** Updates the menu on screen and in the local cache only. */
+  function setMenuItemsLocal(next: MenuItem[]) {
+    // Keep hydrate merge in sync immediately; waiting for useEffect can drop unsaved creates.
+    latestStateRef.current = { ...latestStateRef.current, menuItems: next };
+    saveStoredMenuItems(next);
+    setMenuItemState(next);
+  }
+
+  /**
+   * Updates the menu and saves only what changed: changed or new items are
+   * upserted, removed ones deactivated. Re-sending the whole menu on every edit
+   * cost ~200 rows per change and re-activated items deleted elsewhere.
+   */
   function setMenuItems(update: MenuItem[] | ((prev: MenuItem[]) => MenuItem[])) {
-    setMenuItemState((prev) => {
-      const next = typeof update === "function" ? update(prev) : update;
-      // Keep hydrate merge in sync immediately â€” waiting for useEffect can drop unsaved creates.
-      latestStateRef.current = { ...latestStateRef.current, menuItems: next };
-      saveStoredMenuItems(next);
-      if (canSyncBackend()) {
-        const backendCategories = uniqueTextValues([
-          ...next.map((item) => item.category),
-          ...customMenuCategories,
-        ]);
-        void syncBackendMenuItems(next).catch((error) => reportBackendError("menu sync", error));
-        void syncBackendMenuCategories(backendCategories).catch((error) =>
-          reportBackendError("menu categories sync", error),
-        );
-      }
-      return next;
-    });
+    const prev = latestStateRef.current.menuItems;
+    const next = typeof update === "function" ? update(prev) : update;
+    if (next === prev) return;
+    setMenuItemsLocal(next);
+    if (!canSyncBackend()) return;
+
+    const prevById = new Map(prev.map((item) => [item.id, item] as const));
+    const nextIds = new Set(next.map((item) => item.id));
+    const changed = next.filter((item) => prevById.get(item.id) !== item);
+    const removed = prev.filter((item) => !nextIds.has(item.id)).map((item) => item.id);
+    for (const item of changed) pendingMenuWritesRef.current.set(item.id, item);
+    for (const id of removed) pendingMenuWritesRef.current.delete(id);
+
+    if (changed.length > 0) {
+      void syncBackendMenuItems(changed)
+        .then(() => {
+          for (const item of changed) {
+            if (pendingMenuWritesRef.current.get(item.id) === item) pendingMenuWritesRef.current.delete(item.id);
+          }
+        })
+        .catch((error) => reportBackendError("menu sync", error));
+    }
+    for (const id of removed) {
+      void deleteBackendMenuItem(id).catch((error) => reportBackendError("menu delete", error));
+    }
+    const categories = uniqueTextValues([
+      ...next.map((item) => item.category),
+      ...latestStateRef.current.customMenuCategories,
+    ]);
+    const prevCategories = uniqueTextValues([
+      ...prev.map((item) => item.category),
+      ...latestStateRef.current.customMenuCategories,
+    ]);
+    if (categories.join("\u0000") !== prevCategories.join("\u0000")) {
+      void syncBackendMenuCategories(categories).catch((error) =>
+        reportBackendError("menu categories sync", error),
+      );
+    }
   }
 
   function setOrders(update: Order[] | ((prev: Order[]) => Order[])) {
@@ -3216,10 +3254,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   function saveMenuItem(item: MenuItem) {
     const normalized = { ...item, station: resolveProductionStation(item, menuStations) };
     pendingMenuWritesRef.current.set(normalized.id, normalized);
-    setMenuItems((prev) =>
-      prev.some((m) => m.id === normalized.id)
-        ? prev.map((m) => (m.id === normalized.id ? normalized : m))
-        : [...prev, normalized],
+    const prevItems = latestStateRef.current.menuItems;
+    setMenuItemsLocal(
+      prevItems.some((m) => m.id === normalized.id)
+        ? prevItems.map((m) => (m.id === normalized.id ? normalized : m))
+        : [...prevItems, normalized],
     );
     addMenuCategory(normalized.category);
     // Persist the single item immediately so one bad historical row cannot block creates.
@@ -3274,20 +3313,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   function removeMenuItem(id: string) {
     pendingMenuWritesRef.current.delete(id);
-    setMenuItems((prev) => prev.filter((item) => item.id !== id));
-    if (canSyncBackend() || isBackendConfigured) {
-      void deleteBackendMenuItem(id).catch((error) => reportBackendError("menu delete", error));
+    setMenuItemsLocal(latestStateRef.current.menuItems.filter((item) => item.id !== id));
+    if (isBackendConfigured) {
+      void deleteBackendMenuItem(id).catch((error) => {
+        reportBackendError("menu delete", error);
+        const message = error instanceof Error ? error.message : String(error);
+        if (typeof window !== "undefined") {
+          showError(`Menu item could not be deleted from the database.\n\n${message}`);
+        }
+      });
     }
   }
 
-  function updateRestaurantProfile(profile: RestaurantProfile) {
+  async function updateRestaurantProfile(profile: RestaurantProfile) {
     const next = normalizeRestaurantProfile(profile);
+    // Explicit saves must reach the server even while the initial snapshot is
+    // loading. The public login page reads this server record, not localStorage.
+    await syncBackendRestaurantProfile(next);
+    restaurantProfileRevisionRef.current += 1;
+    latestStateRef.current.restaurantProfile = next;
     setRestaurantProfile(next);
-    saveRestaurantProfile(next);
-    if (canSyncBackend()) {
-      void syncBackendRestaurantProfile(next).catch((error) =>
-        reportBackendError("restaurant profile sync", error),
-      );
+    try {
+      saveRestaurantProfile(next);
+    } catch (error) {
+      // A full/disabled browser cache must not turn a confirmed server save into a failure.
+      console.warn("Could not cache the saved restaurant profile", error);
     }
   }
 
