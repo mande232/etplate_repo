@@ -137,7 +137,14 @@ test("storekeepers cannot approve and creators cannot self-approve", () => {
   assert.equal(canApproveDailyPurchases("Storekeeper"), false);
   assert.equal(canApproveDailyPurchases("Branch Manager"), true);
   const submitted = submitDailyPurchase(draftPurchase(), "Keeper 1");
-  assert.throws(() => approveDailyPurchase(submitted, "Keeper 1", "Branch Manager"), /own daily purchases/);
+  assert.throws(() => approveDailyPurchase(submitted, "Keeper 1", "Inventory Administrator"), /own daily purchases/);
+  assert.throws(() => approveDailyPurchase(submitted, "Manager", "Storekeeper"), /not authorized/);
+});
+
+test("branch managers and administrators can approve their own purchases", () => {
+  const submitted = submitDailyPurchase(draftPurchase(), "Boss");
+  assert.equal(approveDailyPurchase(submitted, "Boss", "Branch Manager").status, "Approved");
+  assert.equal(approveDailyPurchase(submitted, "Boss", "Administrator").status, "Approved");
   assert.throws(() => approveDailyPurchase(submitted, "Manager", "Storekeeper"), /not authorized/);
 });
 

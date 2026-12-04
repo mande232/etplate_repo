@@ -2469,7 +2469,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       signedIn = Boolean(user);
       if (user && !wasSignedIn) void runHydrate();
     });
-    let missedWhileHidden = false;
+    // Pushes that arrive while the tab is hidden are buffered and replayed when it
+    // shows again. Reloading from the database instead re-read whole tables on
+    // every tab switch, the main source of database egress.
+    const HIDDEN_BUFFER_LIMIT = 500;
+    /** Hidden longer than this: reload orders once as a safety net. */
+    const HIDDEN_SAFETY_RELOAD_MS = 5 * 60_000;
+    let hiddenBuffer: BackendRealtimeChange[] = [];
+    let hiddenOverflow = false;
+    let hiddenSince: number | null =
+      typeof document !== "undefined" && document.visibilityState === "hidden" ? Date.now() : null;
+    let liveStatus: string = "connecting";
     // Invalidated tables are refetched together, once a burst of writes settles.
     const REFETCH_DEBOUNCE_MS = 400;
     let refetchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2590,11 +2600,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
 
     function handleVisibility() {
-      if (document.visibilityState === "visible") {
-        const needsFullRefresh = missedWhileHidden;
-        missedWhileHidden = false;
-        // Direct database deletions do not emit the API's realtime events.
-        void runHydrate(needsFullRefresh ? undefined : ["orders"]);
+      if (document.visibilityState !== "visible") {
+        hiddenSince ??= Date.now();
+        return;
+      }
+      const hiddenFor = hiddenSince == null ? 0 : Date.now() - hiddenSince;
+      hiddenSince = null;
+      const buffered = hiddenBuffer;
+      const overflow = hiddenOverflow;
+      hiddenBuffer = [];
+      hiddenOverflow = false;
+      if (overflow) {
+        void runHydrate();
+        return;
+      }
+      for (const change of buffered) applyRealtimeChange(change);
+      if (buffered.some((change) => change.event === "RESYNC")) return; // already a full reload
+      // Without a live socket pushes may be missing; direct database deletions never push.
+      if (liveStatus !== "connected" || hiddenFor >= HIDDEN_SAFETY_RELOAD_MS) {
+        void runHydrate(["orders"]);
       }
     }
 
@@ -2602,11 +2626,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     const subscription = subscribeToBackendChanges((change) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        missedWhileHidden = true;
+        if (change.event === "BROADCAST") return;
+        if (hiddenBuffer.length >= HIDDEN_BUFFER_LIMIT) hiddenOverflow = true;
+        else hiddenBuffer.push(change);
         return;
       }
       applyRealtimeChange(change);
-    }, setRealtimeStatus);
+    }, (status) => {
+      liveStatus = status;
+      setRealtimeStatus(status);
+    });
 
     return () => {
       active = false;

@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  findStockItemByName,
   activePurchaseCategories,
   buildDailyPurchaseReport,
   canEditDailyPurchase,
@@ -142,6 +143,115 @@ function downloadCsv(filename: string, csv: string) {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+const STOCK_SUGGESTION_LIMIT = 50;
+
+/**
+ * Item name with a stock-item list that opens on focus. Replaces <datalist>,
+ * which shows nothing until typing in most browsers and is unsupported in
+ * several mobile ones, so stock items looked missing.
+ */
+function StockItemInput({
+  items,
+  value,
+  linkedItemId,
+  onText,
+  onPick,
+}: {
+  items: StockManagedItem[];
+  value: string;
+  linkedItemId?: string;
+  onText: (text: string) => void;
+  onPick: (item: StockManagedItem) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const query = value.trim().toLowerCase();
+  const matches = useMemo(() => {
+    const sorted = [...items].sort((a, b) => a.name.localeCompare(b.name));
+    // A line already linked to an item shows the full list, so it can be changed.
+    if (!query || linkedItemId) return sorted;
+    return sorted.filter(
+      (item) => item.name.toLowerCase().includes(query) || String(item.category).toLowerCase().includes(query),
+    );
+  }, [items, query, linkedItemId]);
+  const shown = matches.slice(0, STOCK_SUGGESTION_LIMIT);
+
+  return (
+    <div className="relative flex-1 min-w-0">
+      <input
+        className={`${fieldClass} w-full`}
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-label={t("Item name", "የእቃ ስም")}
+        placeholder={t("Item name — tap to pick a stock item", "የእቃ ስም — የክምችት እቃ ይምረጡ")}
+        value={value}
+        autoComplete="off"
+        onFocus={() => setOpen(true)}
+        // Delay so a tap on a suggestion lands before the list closes.
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setOpen(false);
+          if (event.key === "Enter" && open && shown[0] && !linkedItemId) {
+            event.preventDefault();
+            onPick(shown[0]);
+            setOpen(false);
+          }
+        }}
+        onChange={(event) => {
+          onText(event.target.value);
+          setOpen(true);
+        }}
+      />
+      {open && (
+        <div
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-border bg-card shadow-[var(--shadow-soft)]"
+        >
+          {items.length === 0 ? (
+            <div className="px-3 py-2.5 text-sm text-muted-foreground">
+              {t("No stock items yet. Add them under Stock items, or type a name.", "እስካሁን የክምችት እቃ የለም። ስም ይጻፉ።")}
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="px-3 py-2.5 text-sm text-muted-foreground">
+              {t("Not a stock item — saved as a new item.", "የክምችት እቃ አይደለም — እንደ አዲስ እቃ ይቀመጣል።")}
+            </div>
+          ) : (
+            <>
+              {shown.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={item.id === linkedItemId}
+                  // mousedown fires before the input's blur, so the pick is not lost.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    onPick(item);
+                    setOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 text-left text-sm flex items-center justify-between gap-3 hover:bg-surface-2 ${item.id === linkedItemId ? "bg-ember/10" : ""}`}
+                >
+                  <span className="min-w-0 truncate">{item.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {item.baseUnit}
+                    {item.purchasePrice ? ` · ${formatETB(item.purchasePrice)}` : ""}
+                  </span>
+                </button>
+              ))}
+              {matches.length > shown.length && (
+                <div className="px-3 py-2 text-xs text-muted-foreground">
+                  {t("Type to narrow the list", "ዝርዝሩን ለማጥበብ ይጻፉ")} (+{matches.length - shown.length})
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -297,14 +407,20 @@ export function DailyPurchasesPanel({
     otherCategories.at(-1)?.name ??
     "Miscellaneous / Other";
 
+  /** Links the line to a stock item (fills its unit and last purchase price). */
+  function pickStockItem(index: number, item: StockManagedItem) {
+    const category = isStockTrackedCategory(form.lines[index]?.category ?? "", settings)
+      ? form.lines[index]!.category
+      : defaultStockCategory;
+    updateLine(index, { itemId: item.id, itemName: item.name, category });
+  }
+
   /** Typing a stock item's exact name links the line to it; anything else is a free-text item. */
   function setLineItemText(index: number, text: string) {
-    const match = items.find((item) => item.name.trim().toLowerCase() === text.trim().toLowerCase());
-    if (match) {
-      const category = isStockTrackedCategory(form.lines[index]?.category ?? "", settings)
-        ? form.lines[index]!.category
-        : defaultStockCategory;
-      updateLine(index, { itemId: match.id, itemName: match.name, category });
+    const match = findStockItemByName(items, text);
+    // Link on a match, but keep what was typed until a suggestion is picked.
+    if (match && match.name.trim().toLowerCase() === text.trim().toLowerCase()) {
+      pickStockItem(index, match);
       return;
     }
     const current = form.lines[index]?.category ?? "";
@@ -712,21 +828,17 @@ export function DailyPurchasesPanel({
 
             <section className="space-y-2">
               <div className="text-sm font-medium">{t("2. What did you buy?", "2. ምን ገዙ?")}</div>
-              <datalist id="daily-purchase-stock-items">
-                {items.map((item) => <option key={item.id} value={item.name} />)}
-              </datalist>
               {form.lines.map((line, index) => {
                 const linkedToStock = Boolean(line.itemId);
                 return (
                   <div key={line.id} className="rounded-xl border border-border p-3 space-y-3">
                     <div className="flex gap-2">
-                      <input
-                        className={`${fieldClass} flex-1`}
-                        list="daily-purchase-stock-items"
-                        aria-label={t("Item name", "የእቃ ስም")}
-                        placeholder={t("Item name — type to search stock items", "የእቃ ስም — ከክምችት ይፈልጉ")}
+                      <StockItemInput
+                        items={items}
                         value={line.itemName}
-                        onChange={(event) => setLineItemText(index, event.target.value)}
+                        linkedItemId={line.itemId}
+                        onText={(text) => setLineItemText(index, text)}
+                        onPick={(item) => pickStockItem(index, item)}
                       />
                       {form.lines.length > 1 ? (
                         <button

@@ -348,6 +348,13 @@ export function canApproveDailyPurchases(
   return normalized.approverRoles.includes(role);
 }
 
+/** Branch managers and administrators may approve purchases they made themselves. */
+export const DAILY_PURCHASE_SELF_APPROVER_ROLES = ["Administrator", "Branch Manager"] as const;
+
+export function canSelfApproveDailyPurchases(role: string) {
+  return (DAILY_PURCHASE_SELF_APPROVER_ROLES as readonly string[]).includes(role);
+}
+
 export function canIssueCashAdvance(role: string) {
   return (CASH_ADVANCE_ISSUER_ROLES as readonly string[]).includes(role);
 }
@@ -856,7 +863,7 @@ export function approveDailyPurchase(
 ): DailyPurchaseDocument {
   if (document.status === "Approved") throw new Error("This purchase is already approved.");
   if (document.status !== "Submitted") throw new Error("Only submitted purchases can be approved.");
-  if (document.purchasedBy === actedBy) {
+  if (document.purchasedBy === actedBy && !canSelfApproveDailyPurchases(role)) {
     throw new Error("Users cannot approve their own daily purchases.");
   }
   if (!canApproveDailyPurchases(role, settings)) {
@@ -893,6 +900,52 @@ export function expenseRecordCategoryForPurchase(
 
 export function toStockUnit(unit: string): StockUnitType {
   return (STOCK_UNIT_TYPES as readonly string[]).includes(unit) ? (unit as StockUnitType) : "pcs";
+}
+
+/** Name key for matching a typed item to a stock item: case, spaces and punctuation ignored. */
+export function stockItemNameKey(name: string) {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** The stock item a typed purchase line names, if one exists. */
+export function findStockItemByName<T extends { name: string }>(items: readonly T[], name: string): T | undefined {
+  const key = stockItemNameKey(name);
+  if (!key) return undefined;
+  return items.find((item) => stockItemNameKey(item.name) === key);
+}
+
+/**
+ * Links every unlinked line that names an existing stock item to that item, so
+ * the purchase posts to its stock (GRV) instead of an expense. Linked lines move
+ * to a stock-tracked category; lines already linked are left as they are.
+ */
+export function linkPurchaseLinesToStock(
+  lines: DailyPurchaseLine[],
+  items: readonly StockManagedItem[],
+  settings?: DailyPurchaseSettings | null,
+): DailyPurchaseLine[] {
+  const stockCategory =
+    activePurchaseCategories(settings).find((row) => row.stockTracked)?.name ?? null;
+  if (!stockCategory) return lines;
+  return lines.map((line) => {
+    if (line.itemId) {
+      // A line linked to stock always counts as stock.
+      if (isStockTrackedCategory(line.category, settings)) return line;
+      if (!items.some((item) => item.id === line.itemId)) return line;
+      return { ...line, category: stockCategory };
+    }
+    const item = findStockItemByName(items, line.itemName);
+    if (!item) return line;
+    return {
+      ...line,
+      itemId: item.id,
+      itemName: item.name,
+      category: isStockTrackedCategory(line.category, settings) ? line.category : stockCategory,
+    };
+  });
 }
 
 export function stockLinesOf(document: DailyPurchaseDocument, settings?: DailyPurchaseSettings | null) {
@@ -1190,6 +1243,14 @@ export function applyDailyPurchaseApproval(input: {
   purchases?: DailyPurchaseDocument[];
 }): DailyPurchaseApprovalResult {
   const fundingSource = normalizeFundingSource(input.document.fundingSource);
+  // Lines typed by name that match an existing stock item post to that item's stock.
+  input = {
+    ...input,
+    document: {
+      ...input.document,
+      lines: linkPurchaseLinesToStock(input.document.lines, input.items, input.settings),
+    },
+  };
   if (fundingSource === "Direct Payment") {
     assertDirectPaymentWithinPettyCash({
       document: { ...input.document, fundingSource },

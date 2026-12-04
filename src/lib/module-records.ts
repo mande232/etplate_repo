@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, getSessionUser, isBackendConfigured, onSessionChange } from "./backend/http.ts";
-import { subscribeDbChanges } from "./backend/realtime.ts";
+import { subscribeDbChanges, subscribeRealtimeStatus, type RealtimeStatus } from "./backend/realtime.ts";
 import {
   ensureAccessToken,
   isAuthFailure,
@@ -21,8 +21,14 @@ type ModuleRecordRow = {
 const MODULE_SYNC_DEBOUNCE_MS = 750;
 /** Coalesces a burst of change pushes into one reload. */
 const MODULE_HYDRATE_DEBOUNCE_MS = 2_000;
-/** Visibility/focus poll, a fallback for missed live pushes. */
+/** Fallback poll while the live socket is down (pushes may be missed). */
 const MODULE_REMOTE_POLL_MS = 60_000;
+/**
+ * While the live socket is connected, pushes keep data fresh: only reload on
+ * focus/poll when the last full load is older than this. Every full load
+ * re-reads every active row, which is the main source of database egress.
+ */
+const MODULE_REMOTE_SAFETY_REFRESH_MS = 10 * 60_000;
 
 /** Live module pushes from the API are on unless VITE_MODULE_RECORDS_REALTIME=0. */
 function moduleRecordsRealtimeEnabled() {
@@ -373,7 +379,11 @@ let coordinatorStarted = false;
 let coordinatorHydrateTimer: ReturnType<typeof setTimeout> | null = null;
 let coordinatorPollTimer: number | null = null;
 let coordinatorInFlight = false;
-let coordinatorQueued = false;
+/** Keys waiting for the next load; "all" means every registered key. */
+let coordinatorPendingKeys: Set<string> | "all" = new Set();
+let coordinatorLastFullLoadAt = 0;
+let coordinatorRealtimeStatus: RealtimeStatus = "connecting";
+let coordinatorRealtimeStatusUnsub: (() => void) | null = null;
 let coordinatorHydrated = false;
 let coordinatorLoading = false;
 let coordinatorError: string | null = null;
@@ -474,17 +484,30 @@ function applyRemoteRowsForKey<T extends ModuleRecord>(
   notifyModuleRecordsUpdated(moduleKey);
 }
 
-async function runCoordinatorHydrate() {
+function queueCoordinatorKeys(keys?: readonly string[]) {
+  if (!keys) coordinatorPendingKeys = "all";
+  else if (coordinatorPendingKeys !== "all") for (const key of keys) coordinatorPendingKeys.add(key);
+}
+
+function hasPendingCoordinatorKeys() {
+  return coordinatorPendingKeys === "all" || coordinatorPendingKeys.size > 0;
+}
+
+/** Loads the queued keys (see queueCoordinatorKeys); a full load when none were named. */
+async function runCoordinatorHydrate(only?: readonly string[]) {
+  queueCoordinatorKeys(only);
   if (!isBackendConfigured) return;
   // Root-level modules also mount on login. Wait for session restoration/sign-in.
   const user = getSessionUser();
   if (!user || user.platformOnly) return;
-  if (coordinatorInFlight) {
-    coordinatorQueued = true;
+  if (coordinatorInFlight) return; // stays queued; the running load picks it up after
+  const pending = coordinatorPendingKeys;
+  const registered = [...hydrateRefCounts.keys()];
+  const keys = pending === "all" ? registered : registered.filter((key) => pending.has(key));
+  if (keys.length === 0) {
+    coordinatorPendingKeys = new Set();
     return;
   }
-  const keys = [...hydrateRefCounts.keys()];
-  if (keys.length === 0) return;
 
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   if (!isBrowserOnline()) {
@@ -502,6 +525,7 @@ async function runCoordinatorHydrate() {
     return;
   }
 
+  coordinatorPendingKeys = new Set();
   coordinatorInFlight = true;
   coordinatorLoading = true;
   notifyCoordinatorStatus();
@@ -524,6 +548,7 @@ async function runCoordinatorHydrate() {
       const fallback = (hydrateFallbacks.get(key) ?? EMPTY_MODULE_RECORDS) as ModuleRecord[];
       applyRemoteRowsForKey(key, rows, wiped, fallback);
     }
+    if (pending === "all") coordinatorLastFullLoadAt = Date.now();
     coordinatorError = null;
   } catch (error) {
     if (isAuthFailure(error)) {
@@ -543,19 +568,18 @@ async function runCoordinatorHydrate() {
     coordinatorLoading = false;
     coordinatorInFlight = false;
     notifyCoordinatorStatus();
-    if (coordinatorQueued) {
-      coordinatorQueued = false;
-      void runCoordinatorHydrate();
-    }
+    if (hasPendingCoordinatorKeys()) void runCoordinatorHydrate([]);
   }
 }
 
-function scheduleCoordinatorHydrate() {
+/** Debounced load of `keys` (every registered key when omitted). */
+function scheduleCoordinatorHydrate(keys?: readonly string[]) {
+  queueCoordinatorKeys(keys);
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   if (coordinatorHydrateTimer) window.clearTimeout(coordinatorHydrateTimer);
   coordinatorHydrateTimer = setTimeout(() => {
     coordinatorHydrateTimer = null;
-    void runCoordinatorHydrate();
+    void runCoordinatorHydrate([]);
   }, coordinatorHydrated ? MODULE_HYDRATE_DEBOUNCE_MS : COORDINATOR_REGISTER_DEBOUNCE_MS);
 }
 
@@ -578,8 +602,20 @@ function startModuleRecordsCoordinator() {
   };
   coordinatorVisibleHandler = () => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    // Live pushes keep a connected device current: skip the full reload unless it is stale.
+    const live = moduleRecordsRealtimeEnabled() && coordinatorRealtimeStatus === "connected";
+    if (live && Date.now() - coordinatorLastFullLoadAt < MODULE_REMOTE_SAFETY_REFRESH_MS) {
+      // Pushes that arrived while hidden were queued, not loaded.
+      if (hasPendingCoordinatorKeys()) scheduleCoordinatorHydrate([]);
+      return;
+    }
     scheduleCoordinatorHydrate();
   };
+  coordinatorRealtimeStatusUnsub = moduleRecordsRealtimeEnabled()
+    ? subscribeRealtimeStatus((status) => {
+        coordinatorRealtimeStatus = status;
+      })
+    : null;
   window.addEventListener("online", coordinatorOnlineHandler);
   window.addEventListener("focus", coordinatorVisibleHandler);
   document.addEventListener("visibilitychange", coordinatorVisibleHandler);
@@ -591,7 +627,8 @@ function startModuleRecordsCoordinator() {
           void ensureModuleRecordsWipeApplied().then(() => scheduleCoordinatorHydrate());
           return;
         }
-        scheduleCoordinatorHydrate();
+        // Reload only the module that changed, not every mounted module.
+        scheduleCoordinatorHydrate(changedKey === "*" ? undefined : [changedKey]);
       })
     : null;
 }
@@ -618,6 +655,8 @@ function stopModuleRecordsCoordinator() {
   }
   coordinatorRealtimeUnsub?.();
   coordinatorRealtimeUnsub = null;
+  coordinatorRealtimeStatusUnsub?.();
+  coordinatorRealtimeStatusUnsub = null;
   coordinatorSessionUnsub?.();
   coordinatorSessionUnsub = null;
 }
@@ -626,7 +665,8 @@ function registerModuleRecordsHydrate(moduleKey: string, fallback: ModuleRecord[
   hydrateFallbacks.set(moduleKey, fallback);
   hydrateRefCounts.set(moduleKey, (hydrateRefCounts.get(moduleKey) ?? 0) + 1);
   startModuleRecordsCoordinator();
-  scheduleCoordinatorHydrate();
+  // A newly mounted module loads only itself once the rest are loaded.
+  scheduleCoordinatorHydrate(coordinatorHydrated ? [moduleKey] : undefined);
   return () => {
     const next = (hydrateRefCounts.get(moduleKey) ?? 1) - 1;
     if (next <= 0) {

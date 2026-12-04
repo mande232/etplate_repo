@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useContext, useEffect, useMemo, createContext, createElement, type ReactNode } from "react";
+import { startTransition, useCallback, useContext, useEffect, useMemo, createContext, createElement, type Context, type ReactNode } from "react";
 
 import type { SalesRecord } from "./demo-data";
 import type { GoatRegistration } from "./goat-butcher.ts";
@@ -6300,7 +6300,16 @@ export function useStockManagementModuleState(salesRecords: SalesRecord[] = []) 
 
 export type StockManagementModule = ReturnType<typeof useStockManagementModuleState>;
 
-const StockModuleContext = createContext<StockManagementModule | null>(null);
+// Kept on globalThis so a hot reload that re-runs this module reuses the same
+// context: a new one would not match the provider that is already mounted
+// ("must be used within StockModuleProvider").
+const STOCK_CONTEXT_KEY = "__ethioPlateStockModuleContext";
+const StockModuleContext: Context<StockManagementModule | null> =
+  ((globalThis as Record<string, unknown>)[STOCK_CONTEXT_KEY] as
+    | Context<StockManagementModule | null>
+    | undefined) ??
+  ((globalThis as Record<string, unknown>)[STOCK_CONTEXT_KEY] =
+    createContext<StockManagementModule | null>(null)) as Context<StockManagementModule | null>;
 
 /** Mount once under StoreProvider — all pages share one stock hydrate/realtime set. */
 export function StockModuleProvider({

@@ -65,6 +65,7 @@ import {
   type DailyConsumptionDepartment,
 } from "@/lib/daily-consumption";
 import {
+  linkPurchaseLinesToStock,
   applyDailyPurchaseApproval,
   canApproveDailyPurchases,
   canManagePettyCash,
@@ -841,6 +842,8 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
   function persistDailyPurchaseForm(input: PurchaseFormState, existing?: Parameters<typeof updateDailyPurchaseDraft>[0], submit = false) {
     try {
       const settings = stockModule.dailyPurchaseSettings;
+      // A typed name that matches an existing stock item is saved as that item.
+      input = { ...input, lines: linkPurchaseLinesToStock(input.lines, stockModule.items, settings) };
       const base = existing
         ? updateDailyPurchaseDraft(existing, {
             purchaseDate: input.purchaseDate,

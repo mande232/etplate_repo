@@ -126,7 +126,6 @@ export function WaiterClosingBillModal({
   const money = (value: number) => (hideMoney ? "*****" : formatETB(value));
   const heading = restaurantName.trim() || "Ethio Plate";
   const voidedOrders = sheet.orders.filter(isVoidedClosingOrder);
-  const voidedTotal = voidedOrders.reduce((sum, order) => sum + order.total, 0);
   const tableGroups = sheet.tables.map((table) => {
     const label = tableLabel(table.area, table.tableNumber);
     const orders = sheet.orders.filter(
@@ -216,55 +215,32 @@ export function WaiterClosingBillModal({
           </div>
         )}
 
-        <section className="mt-6 rounded-xl border border-destructive/30 p-3">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="font-display text-base font-semibold text-destructive">
+        {voidedOrders.length > 0 && (
+          <section className="mt-6">
+            <h3 className="mb-1.5 text-sm font-semibold text-muted-foreground">
               {t("Voided / cancelled", "የተሰረዙ / የተሻሩ")} ({voidedOrders.length})
             </h3>
-            <span className="shrink-0 font-mono text-sm font-semibold text-destructive">
-              {money(voidedTotal)}
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t("Not counted in sales.", "በሽያጭ ውስጥ አይቆጠርም።")}
-          </p>
-          {voidedOrders.length === 0 ? (
-            <p className="mt-2 text-sm text-muted-foreground">
-              {t("No voided or cancelled orders.", "የተሰረዘ ወይም የተሻረ ትዕዛዝ የለም።")}
-            </p>
-          ) : (
-            <div className="mt-2 space-y-3">
+            <div className="divide-y divide-border rounded-lg border border-border">
               {voidedOrders.map((order) => (
-                <div key={order.id} className="border-t border-border pt-2">
-                  <div className="flex items-baseline justify-between gap-2 text-sm font-semibold">
-                    <span className="min-w-0">
+                <div key={order.id} className="px-3 py-2 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate">
                       {order.orderNo} · {tableLabel(order.area, order.tableNumber)}
-                      <span className="ml-1.5 text-xs font-medium text-destructive">
-                        {order.status === "CANCELLED"
-                          ? t("Cancelled", "ተሰርዟል")
-                          : t("Voided items", "የተሰረዙ እቃዎች")}
-                      </span>
                     </span>
-                    <span className="shrink-0 font-mono line-through">{money(order.total)}</span>
+                    <span className="shrink-0 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">
+                      {order.status === "CANCELLED" ? t("Cancelled", "ተሰርዟል") : t("Void", "ውድቅ")}
+                    </span>
                   </div>
-                  <div className="mt-1 space-y-1">
-                    {order.items.map((line, index) => (
-                      <div
-                        key={`${line.name}-${index}`}
-                        className="flex justify-between gap-3 text-sm text-muted-foreground"
-                      >
-                        <span className="min-w-0">
-                          {formatQty(line.qty)} {line.name}
-                        </span>
-                        <span className="shrink-0 font-mono">{money(line.amount)}</span>
-                      </div>
-                    ))}
-                  </div>
+                  {order.items.length > 0 && (
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {order.items.map((line) => `${formatQty(line.qty)} × ${line.name}`).join(", ")}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
       </div>
 
       <div className="border-t border-border p-3">
