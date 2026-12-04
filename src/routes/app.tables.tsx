@@ -28,6 +28,12 @@ type TableView = Table & {
   isVirtual?: boolean;
 };
 
+/** True when the table still has a live bill — its waiter cannot change until it is cleared. */
+function tableHasOpenBill(table: TableView) {
+  const orders = table.tableOrders.length > 0 ? table.tableOrders : table.activeOrder ? [table.activeOrder] : [];
+  return orders.some((order) => hasLiveBillBlockingSeat(order));
+}
+
 function namesMatch(left?: string | null, right?: string | null) {
   return (left ?? "").trim().toLowerCase() === (right ?? "").trim().toLowerCase();
 }
@@ -150,6 +156,9 @@ function TablesPage() {
   const [waiterFilter, setWaiterFilter] = useState("All");
   const [showAssignTables, setShowAssignTables] = useState(false);
   const [receiptView, setReceiptView] = useState<ReceiptView | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [bulkIds, setBulkIds] = useState<Set<string>>(() => new Set());
+  const [bulkWaiter, setBulkWaiter] = useState("");
   const areaFilters = useMemo(
     () => (store.tableAreas.length > 1 ? store.tableAreas : ["All"]),
     [store.tableAreas],
@@ -238,6 +247,90 @@ function TablesPage() {
       return tableViews.find((row) => row.id === current.id) ?? null;
     });
   }, [tableViews]);
+
+  // Drop selections for tables that were deleted or became virtual.
+  useEffect(() => {
+    setBulkIds((current) => {
+      if (current.size === 0) return current;
+      const valid = new Set(tableViews.filter((row) => !row.isVirtual).map((row) => row.id));
+      const next = new Set([...current].filter((id) => valid.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [tableViews]);
+
+  useEffect(() => {
+    if (!bulkWaiter && waiters.length > 0) setBulkWaiter(waiters[0].name);
+  }, [bulkWaiter, waiters]);
+
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") exitSelectMode();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectMode]);
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setBulkIds(new Set());
+  }
+
+  function toggleBulk(id: string) {
+    setBulkIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const selectableVisible = filtered.filter((table) => !table.isVirtual);
+  const allVisibleSelected =
+    selectableVisible.length > 0 && selectableVisible.every((table) => bulkIds.has(table.id));
+
+  function toggleSelectAllVisible() {
+    setBulkIds((current) => {
+      const next = new Set(current);
+      if (allVisibleSelected) for (const table of selectableVisible) next.delete(table.id);
+      else for (const table of selectableVisible) next.add(table.id);
+      return next;
+    });
+  }
+
+  /** Assign (waiter name) or unassign (undefined) every selected table, skipping ones locked by an open bill. */
+  function bulkAssign(target: string | undefined) {
+    if (!canManageTables) return;
+    const assignedName = target ? canonicalWaiterName(target, waiters) || target : undefined;
+    const chosen = tableViews.filter((table) => bulkIds.has(table.id) && !table.isVirtual);
+    const blocked: TableView[] = [];
+    const ids: string[] = [];
+    for (const table of chosen) {
+      const owner = table.server?.trim() || "";
+      const unchanged = assignedName ? assignedWaiterMatches(owner || null, assignedName) : !owner;
+      if (unchanged) continue;
+      if (tableHasOpenBill(table)) blocked.push(table);
+      else ids.push(table.id);
+    }
+    const skippedNote = blocked.length
+      ? `\n${t("Skipped (open order)", "ተዘለሉ (ክፍት ትዕዛዝ)")}: ${blocked.map((row) => row.label).join(", ")}`
+      : "";
+    if (ids.length === 0) {
+      if (blocked.length) showError(t("Clear open orders on these tables first.", "መጀመሪያ በእነዚህ ጠረጴዛዎች ላይ ያሉ ክፍት ትዕዛዞችን ያፅዱ።") + skippedNote);
+      else showSuccess(t("Nothing to change.", "የሚቀየር የለም።"));
+      return;
+    }
+    const result = store.assignTablesToWaiter(assignedName, ids, false);
+    if (!result.ok) {
+      showError(result.error);
+      return;
+    }
+    setBulkIds(new Set());
+    const message = assignedName
+      ? `${ids.length} ${t("table(s) assigned to", "ጠረጴዛ(ዎች) ተመድበዋል ለ")} ${assignedName}.`
+      : `${ids.length} ${t("table(s) unassigned.", "ጠረጴዛ(ዎች) ከምደባ ተነስተዋል።")}`;
+    showSuccess(message + skippedNote);
+  }
 
   function closeTableModal() {
     setSelected(null);
@@ -510,6 +603,14 @@ function TablesPage() {
         {canManageTables && (
           <div className="flex items-center gap-2 flex-wrap">
             <button
+              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+              aria-pressed={selectMode}
+              className={`h-10 px-4 rounded-lg text-sm font-medium inline-flex items-center gap-2 ${selectMode ? "bg-foreground text-background" : "border border-border bg-card hover:bg-surface-2"}`}
+            >
+              <Icons.ListChecks className="size-4" />{" "}
+              {selectMode ? t("Done selecting", "መምረጥ ጨርስ") : t("Select tables", "ጠረጴዛዎችን ምረጥ")}
+            </button>
+            <button
               onClick={() => setShowAssignTables(true)}
               className="h-10 px-4 rounded-lg border border-border bg-card text-sm font-medium inline-flex items-center gap-2 hover:bg-surface-2"
             >
@@ -541,7 +642,13 @@ function TablesPage() {
             isWaiter={isWaiter}
             canManageBills={canManageBills}
             canManageTables={canManageTables}
-            onSelect={() => setSelected(table)}
+            selectMode={selectMode && canManageTables}
+            checked={bulkIds.has(table.id)}
+            onSelect={() =>
+              selectMode && canManageTables
+                ? !table.isVirtual && toggleBulk(table.id)
+                : setSelected(table)
+            }
             onDelete={() => deleteTable(table)}
             onMarkAvailable={() => markAvailable(table)}
             onCloseOrder={() => closeCompletedTable(table)}
@@ -549,6 +656,72 @@ function TablesPage() {
           />
         ))}
       </div>
+
+      {selectMode && canManageTables && (
+        <div className="sticky bottom-4 z-20 mt-6 rounded-xl border border-border bg-card/95 backdrop-blur p-3 shadow-[var(--shadow-soft)] flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold px-1">
+            {bulkIds.size} {t("selected", "ተመርጠዋል")}
+          </span>
+          <button
+            type="button"
+            onClick={toggleSelectAllVisible}
+            disabled={selectableVisible.length === 0}
+            className="h-9 px-3 rounded-lg border border-border bg-card text-xs font-medium hover:bg-surface-2 disabled:opacity-50"
+          >
+            {allVisibleSelected ? t("Deselect visible", "የሚታዩትን አትምረጥ") : t("Select all visible", "የሚታዩትን ሁሉ ምረጥ")}
+          </button>
+          {bulkIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setBulkIds(new Set())}
+              className="h-9 px-3 rounded-lg border border-border bg-card text-xs font-medium hover:bg-surface-2"
+            >
+              {t("Clear", "አጽዳ")}
+            </button>
+          )}
+          <div className="flex-1" />
+          <select
+            value={bulkWaiter}
+            onChange={(event) => setBulkWaiter(event.target.value)}
+            disabled={waiters.length === 0}
+            className="h-9 px-3 rounded-lg border border-border bg-card text-sm"
+            title={t("Waiter", "አስተናጋጅ")}
+          >
+            {waiters.length > 0 ? (
+              waiters.map((waiter) => (
+                <option key={waiter.id} value={waiter.name}>
+                  {waiter.name}
+                </option>
+              ))
+            ) : (
+              <option value="">{t("No waiter accounts", "የአስተናጋጅ መለያ የለም")}</option>
+            )}
+          </select>
+          <button
+            type="button"
+            onClick={() => bulkAssign(bulkWaiter)}
+            disabled={bulkIds.size === 0 || !bulkWaiter}
+            className="h-9 px-3 rounded-lg bg-ember text-ember-foreground text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Icons.UserCheck className="size-3.5" /> {t("Assign", "መድብ")}
+          </button>
+          <button
+            type="button"
+            onClick={() => bulkAssign(undefined)}
+            disabled={bulkIds.size === 0}
+            className="h-9 px-3 rounded-lg border border-destructive/40 text-destructive text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-destructive/10 disabled:opacity-50"
+          >
+            <Icons.UserX className="size-3.5" /> {t("Unassign", "ምደባ አንሳ")}
+          </button>
+          <button
+            type="button"
+            onClick={exitSelectMode}
+            className="h-9 px-3 rounded-lg border border-border bg-card text-xs font-medium hover:bg-surface-2"
+          >
+            {t("Done", "ተጠናቋል")}
+          </button>
+        </div>
+      )}
 
       {filtered.length === 0 && (
         <div className="rounded-lg border-2 border-dashed border-border py-12 text-center text-sm text-muted-foreground space-y-3">
@@ -759,6 +932,8 @@ const TableCard = memo(function TableCard({
   isWaiter,
   canManageBills,
   canManageTables,
+  selectMode = false,
+  checked = false,
   onSelect,
   onDelete,
   onMarkAvailable,
@@ -771,6 +946,8 @@ const TableCard = memo(function TableCard({
   isWaiter: boolean;
   canManageBills: boolean;
   canManageTables: boolean;
+  selectMode?: boolean;
+  checked?: boolean;
   onSelect: () => void;
   onDelete: () => void;
   onMarkAvailable: () => void;
@@ -817,10 +994,21 @@ const TableCard = memo(function TableCard({
   return (
     <div
       onClick={onSelect}
-      className={`rounded-lg border-2 p-4 ${borderClass} hover:shadow-[var(--shadow-soft)] hover:-translate-y-0.5 transition-all cursor-pointer`}
+      role={selectMode ? "checkbox" : undefined}
+      aria-checked={selectMode ? checked : undefined}
+      aria-disabled={selectMode && table.isVirtual ? true : undefined}
+      className={`rounded-lg border-2 p-4 ${borderClass} ${checked ? "ring-2 ring-ember ring-offset-2 ring-offset-background" : ""} ${selectMode && table.isVirtual ? "opacity-50 cursor-not-allowed" : "cursor-pointer"} hover:shadow-[var(--shadow-soft)] hover:-translate-y-0.5 transition-all`}
     >
       <div className="flex items-start justify-between gap-2">
-        <div>
+        {selectMode && !table.isVirtual ? (
+          <span
+            aria-hidden
+            className={`mt-1 size-5 shrink-0 rounded border-2 inline-flex items-center justify-center ${checked ? "bg-ember border-ember text-ember-foreground" : "border-border bg-card"}`}
+          >
+            {checked ? <Icons.Check className="size-3.5" /> : null}
+          </span>
+        ) : null}
+        <div className="flex-1 min-w-0">
           <div className="font-display text-2xl font-semibold leading-tight">{table.label}</div>
           <div className="text-xs text-muted-foreground">
             {table.area} - {table.seats} {t("seats", "መቀመጫ")}
@@ -925,6 +1113,7 @@ const TableCard = memo(function TableCard({
         </div>
       )}
 
+      {!selectMode && (
       <div className="mt-4 flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
         {isWaiter ? (
           <>
@@ -1046,6 +1235,7 @@ const TableCard = memo(function TableCard({
           </button>
         )}
       </div>
+      )}
     </div>
   );
 });
@@ -2044,10 +2234,7 @@ function AssignTablesModal({
     return tableHasOpenOrder(table);
   }
 
-  function tableHasOpenOrder(table: TableView) {
-    const orders = table.tableOrders.length > 0 ? table.tableOrders : table.activeOrder ? [table.activeOrder] : [];
-    return orders.some((order) => hasLiveBillBlockingSeat(order));
-  }
+  const tableHasOpenOrder = tableHasOpenBill;
 
   function toggle(id: string) {
     const table = tables.find((row) => row.id === id);
