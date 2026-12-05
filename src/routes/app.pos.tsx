@@ -1048,32 +1048,24 @@ function POS() {
     [canApproveReturns, store.orders],
   );
 
-  /** Floor seats for POS: waiters = assigned only; cashiers also get unassigned free seats. */
+  /**
+   * Floor seats for POS: only tables assigned to the waiter (or where they already have
+   * a live bill), for waiters and for cashiers/managers ordering on a waiter's behalf.
+   * Unassigned tables are assigned on the Tables page first.
+   */
   const assignedTables = useMemo(() => {
-    const waiterIdentity = isWaiter
-      ? { name: activeUserName, email: user?.email }
-      : { name: selectedWaiter };
     if (!(selectedWaiter || isWaiter)) return [];
-    const forWaiter = tablesAvailableToWaiter(store.tables, liveSeatOrders, waiterIdentity);
-    if (isWaiter) return forWaiter;
-
-    const seen = new Set(forWaiter.map((table) => table.id));
-    const unassignedFree = store.tables.filter((table) => {
-      if (seen.has(table.id)) return false;
-      if (table.server?.trim()) return false;
-      const blocked = liveSeatOrders.some(
-        (order) =>
-          namesMatch(order.area, table.area) && namesMatch(order.tableNumber, table.label),
-      );
-      return !blocked;
-    });
-    return [...forWaiter, ...unassignedFree];
+    const waiterIdentity = isWaiter
+      ? { id: user?.id, name: activeUserName, email: user?.email }
+      : { name: selectedWaiter };
+    return tablesAvailableToWaiter(store.tables, liveSeatOrders, waiterIdentity);
   }, [
     store.tables,
     liveSeatOrders,
     selectedWaiter,
     isWaiter,
     activeUserName,
+    user?.id,
     user?.email,
   ]);
   const selectedFloorTable = useMemo(
@@ -1095,34 +1087,16 @@ function POS() {
     const identity = isWaiter ? user : { name: selectedWaiter };
     if (!identity) return false;
 
-    // Waiters: only assigned seats (or seats with their live bill).
-    if (isWaiter) {
-      if (selectedFloorTable) {
-        return waiterCanAccessAssignedTable(identity, selectedFloorTable, liveSeatOrders);
-      }
-      // Deep-linked seat not on floor yet — deny until assignment exists.
-      return false;
-    }
-
-    // Cashiers/managers: seat must be unassigned or assigned to the selected waiter,
-    // and must not have another waiter's live bill.
-    if (selectedFloorTable?.server?.trim()) {
-      if (!tableAssignedTo(selectedFloorTable, identity)) return false;
-    }
-    if (
-      selectedFloorTable?.status === "Available" ||
-      selectedFloorTable?.status === "Cleaning" ||
-      !selectedFloorTable
-    ) {
-      return true;
-    }
+    // Everyone: only seats assigned to this waiter, or seats with their own live bill.
+    // A deep-linked seat not on the floor yet is denied until it is assigned.
+    if (!selectedFloorTable) return false;
+    if (!waiterCanAccessAssignedTable(identity, selectedFloorTable, liveSeatOrders)) return false;
+    // Another waiter's live bill on the seat blocks it.
     const foreignLive = liveSeatOrders.some(
       (order) =>
         namesMatch(order.area, area) &&
         namesMatch(order.tableNumber, tableNumber) &&
-        !(
-          orderOwnedBy(order, identity)
-        ),
+        !orderOwnedBy(order, identity),
     );
     return !foreignLive;
   }, [

@@ -1576,3 +1576,25 @@ export function useDailyPurchasesModule() {
     saveSettings,
   };
 }
+
+/**
+ * Purchase requests for the notification bell/inbox: only the purchase list and
+ * approval settings (live via module records), not the whole purchases module.
+ */
+export function usePurchaseApprovalSource(role: string | undefined) {
+  const purchasesState = useModuleRecords<DailyPurchaseDocument>(
+    STOCK_MODULE_KEYS.dailyPurchases,
+    STOCK_DAILY_PURCHASES_SEED,
+  );
+  const settingsState = useModuleRecords<DailyPurchaseSettings>(
+    STOCK_MODULE_KEYS.dailyPurchaseSettings,
+    STOCK_DAILY_PURCHASE_SETTINGS_SEED,
+  );
+  return useMemo(
+    () => ({
+      canApprove: Boolean(role) && canApproveDailyPurchases(role!, settingsState.records[0]),
+      purchases: purchasesState.records,
+    }),
+    [role, purchasesState.records, settingsState.records],
+  );
+}

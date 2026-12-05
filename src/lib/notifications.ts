@@ -40,7 +40,25 @@ export type NotificationKind =
   | "transfer-request"
   | "stock-alert"
   | "stock-request"
-  | "stock-transfer";
+  | "stock-transfer"
+  | "purchase-approval";
+
+/** Daily purchases the signed-in user may approve (see usePurchaseApprovalSource). */
+export type PurchaseApprovalSource = {
+  canApprove: boolean;
+  purchases: readonly {
+    id: string;
+    documentNumber: string;
+    purchasedBy: string;
+    supplierName?: string;
+    destinationStore: string;
+    subtotal: number;
+    status: string;
+    submittedAt?: string;
+    updatedAt: string;
+    createdAt: string;
+  }[];
+};
 
 export type AppNotification = {
   id: string;
@@ -279,8 +297,32 @@ export function getNotificationsForUser(
   menuItems: readonly { id: string; name_en: string; name_am?: string }[] = [],
   lang: AppLang = "en",
   printJobs: readonly PrintJob[] = [],
+  purchaseApprovals?: PurchaseApprovalSource,
 ): AppNotification[] {
   const notifications: AppNotification[] = [];
+
+  if (purchaseApprovals?.canApprove) {
+    for (const purchase of purchaseApprovals.purchases) {
+      if (purchase.status !== "Submitted") continue;
+      const supplier = purchase.supplierName?.trim();
+      notifications.push({
+        id: `purchase-approval-${purchase.id}`,
+        kind: "purchase-approval",
+        title: selectText(lang, "Purchase request waiting approval", "የግዢ ጥያቄ ማጽደቅ ይጠብቃል"),
+        detail: `${purchase.purchasedBy} · ${purchase.documentNumber}${supplier ? ` · ${supplier}` : ""} · ${purchase.destinationStore}`,
+        time: purchase.submittedAt ?? purchase.updatedAt ?? purchase.createdAt,
+        tone: "ember",
+        orderId: purchase.id,
+        orderNo: purchase.documentNumber,
+        area: purchase.destinationStore,
+        tableNumber: "",
+        waiter: purchase.purchasedBy,
+        total: purchase.subtotal,
+        href: "/app/purchases",
+        actionLabel: selectText(lang, "Review purchase", "ግዢውን ይመልከቱ"),
+      });
+    }
+  }
   const role = user.role;
   const isManager = role === "Branch Manager";
   const isCashier = role === "Cashier" || isManager;

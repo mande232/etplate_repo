@@ -1,3 +1,4 @@
+import { usePurchaseApprovalSource } from "@/lib/daily-purchases";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import * as Icons from "lucide-react";
 import { useState, useMemo, useRef, useEffect } from "react";
@@ -766,6 +767,7 @@ function OperationsDashboard() {
     if (!user || user.role !== "Waiter") return null;
     return todayWaiterClosing(waiterClosings, user);
   }, [user, waiterClosings]);
+  const purchaseApprovals = usePurchaseApprovalSource(user?.role);
 
   if (!user) return null;
 
@@ -779,6 +781,8 @@ function OperationsDashboard() {
     store.menuStations,
     store.menuItems,
     lang,
+    undefined,
+    purchaseApprovals,
   );
   const stations = stationsForRole(user.role, store.menuStations);
   const isWaiter = user.role === "Waiter";

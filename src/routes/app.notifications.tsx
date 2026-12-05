@@ -1,3 +1,4 @@
+import { usePurchaseApprovalSource } from "@/lib/daily-purchases";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import * as Icons from "lucide-react";
 import { useState } from "react";
@@ -41,6 +42,7 @@ function NotificationsPage() {
   const store = useStore();
   const stockModule = useStockManagementModule();
   const printReprintJobs = useFailedPrintReprintJobs(Boolean(user && canApproveOrderVoids(user.role)));
+  const purchaseApprovals = usePurchaseApprovalSource(user?.role);
   const [voidDialog, setVoidDialog] = useState<{ orderId: string; orderNo: string; requestedBy: string; reason?: string } | null>(null);
   const [returnDialog, setReturnDialog] = useState<{ orderId: string; orderNo: string; requestedBy: string; reason?: string } | null>(null);
   const [restorePackagedStock, setRestorePackagedStock] = useState(false);
@@ -58,12 +60,13 @@ function NotificationsPage() {
     store.menuItems,
     lang,
     printReprintJobs,
+    purchaseApprovals,
   );
   const newCount = notifications.filter((item) => item.tone === "ember").length;
   const waiterCount = notifications.filter((item) => item.kind === "waiter-update").length;
   const cashierCount = notifications.filter((item) => item.kind === "cashier-request").length;
   const stockCount = notifications.filter((item) => item.kind === "stock-alert").length;
-  const stockActionCount = notifications.filter((item) => item.kind === "stock-request" || item.kind === "stock-transfer").length;
+  const stockActionCount = notifications.filter((item) => item.kind === "stock-request" || item.kind === "stock-transfer" || item.kind === "purchase-approval").length;
   const returnCount = notifications.filter((item) => item.kind === "return-request").length;
 
   function handleAction(item: AppNotification) {

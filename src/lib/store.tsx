@@ -4207,9 +4207,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       area: seatArea,
       tableNumber: seatLabel,
       occupyingOrder,
-      // Cashiers/managers creating for a waiter may claim an unassigned empty seat
-      // (auto-assigns via ensureTableForSeat). Waiters must already be assigned.
-      allowUnassignedClaim: !assignedWaiterMatches(input.enteredByCashier, input.waiter),
+      // Orders go only on seats assigned to the waiter (Tables page), also when a
+      // cashier/manager enters the order on the waiter's behalf.
     });
     if (conflict) {
       showError(conflict);

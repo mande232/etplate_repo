@@ -56,6 +56,7 @@ import {
   type StaffTabId,
   type WeekdayKey,
 } from "@/lib/staff-management";
+import { normalizePersonKey } from "@/lib/waiter-identity";
 import { USER_ROLES } from "@/lib/users";
 import type { BackendRealtimeStatus } from "@/lib/backend/pos-backend";
 
@@ -805,7 +806,9 @@ export function StaffShell(props: StaffShellProps) {
           user={editingAccount}
           onClose={() => setEditingAccount(null)}
           onSave={async (input) => {
-            const duplicate = duplicateNameError(input.name, editingAccount.id);
+            // Only a changed name is checked, so accounts that already share a name stay editable.
+            const renamed = normalizePersonKey(input.name) !== normalizePersonKey(editingAccount.name);
+            const duplicate = renamed ? duplicateNameError(input.name, editingAccount.id) : null;
             if (duplicate) return duplicate;
             const result = await props.updateUser(editingAccount.id, input);
             if (!result.ok) { showError(result.error); return result.error; }

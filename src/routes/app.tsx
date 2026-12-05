@@ -1,3 +1,4 @@
+import { usePurchaseApprovalSource } from "@/lib/daily-purchases";
 import { Outlet, Link, useRouterState, createFileRoute, useNavigate } from "@tanstack/react-router";
 import * as Icons from "lucide-react";
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -39,6 +40,7 @@ function useNotificationCount(user: AuthUser) {
   const { orders, menuStations } = useStore();
   const stockModule = useStockManagementModule();
   const printReprintJobs = useFailedPrintReprintJobs(canApproveOrderVoids(user.role));
+  const purchaseApprovals = usePurchaseApprovalSource(user.role);
   return useMemo(
     () =>
       getNotificationsForUser(
@@ -51,6 +53,7 @@ function useNotificationCount(user: AuthUser) {
         undefined,
         "en",
         printReprintJobs,
+        purchaseApprovals,
       ).length,
     [
       user,
@@ -60,6 +63,7 @@ function useNotificationCount(user: AuthUser) {
       stockModule.transfers,
       menuStations,
       printReprintJobs,
+      purchaseApprovals,
     ],
   );
 }
