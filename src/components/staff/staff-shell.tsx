@@ -45,6 +45,8 @@ import {
   STAFF_AUDIT_MODULE_KEY,
   STAFF_SHIFTS_MODULE_KEY,
   resolveOperationalAttendanceStatus,
+  duplicateStaffNameMessage,
+  findDuplicateStaffName,
   type ShiftTemplate,
   type StaffAuditEntry,
   type StaffFiltersState,
@@ -89,6 +91,11 @@ function useStaffPermissions(role: string) {
 
 export function StaffShell(props: StaffShellProps) {
   const t = useT();
+  /** Error text when `name` clashes with another current staff member (excluding `exceptIds`). */
+  const duplicateNameError = (name: string, ...exceptIds: (string | undefined)[]) => {
+    const existing = findDuplicateStaffName(name, { accounts: props.users, staffOnly: props.staffOnly }, exceptIds);
+    return existing ? duplicateStaffNameMessage(existing) : null;
+  };
   const prefs = loadSystemSettings().calendar;
   const permissions = useStaffPermissions(props.currentUserRole);
 
@@ -771,6 +778,8 @@ export function StaffShell(props: StaffShellProps) {
           authMode={props.authMode}
           onClose={() => setShowAddAccount(false)}
           onSave={async (input) => {
+            const duplicate = duplicateNameError(input.name);
+            if (duplicate) return duplicate;
             const result = await props.addUser(input);
             if (!result.ok) { showError(result.error); return result.error; }
             syncUserAssignedStore(result.user, input);
@@ -796,6 +805,8 @@ export function StaffShell(props: StaffShellProps) {
           user={editingAccount}
           onClose={() => setEditingAccount(null)}
           onSave={async (input) => {
+            const duplicate = duplicateNameError(input.name, editingAccount.id);
+            if (duplicate) return duplicate;
             const result = await props.updateUser(editingAccount.id, input);
             if (!result.ok) { showError(result.error); return result.error; }
             syncUserAssignedStore(result.user, input);
@@ -822,6 +833,11 @@ export function StaffShell(props: StaffShellProps) {
           shifts={shiftTemplates}
           onClose={() => setShowAddStaff(false)}
           onCreateStaffOnly={(member, schedule) => {
+            const duplicate = duplicateNameError(member.name, member.id);
+            if (duplicate) {
+              showError(duplicate);
+              return;
+            }
             props.onSaveStaffOnly([...props.staffOnly, member]);
             upsertSchedule(schedule);
             recordStaffAudit({
@@ -837,6 +853,11 @@ export function StaffShell(props: StaffShellProps) {
             setTab("staff");
           }}
           onCreateWithAccount={async (member, schedule, accountInput) => {
+            const duplicate = duplicateNameError(accountInput.name || member.name, member.id);
+            if (duplicate) {
+              showError(duplicate);
+              return;
+            }
             const result = await props.addUser(accountInput);
             if (!result.ok) { showError(result.error); return; }
             props.onSaveStaffOnly([...props.staffOnly, { ...member, linkedUserId: result.user.id }]);

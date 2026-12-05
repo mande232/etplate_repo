@@ -12,7 +12,12 @@ import { useLang } from "@/lib/lang-context";
 import { canAddItemsToOrder, canCloseOrderToClearTable, canGenerateReceipt, hasLiveBillBlockingSeat, isOrderCompleted, stillOccupiesTable } from "@/lib/orders-ops";
 import { useStore } from "@/lib/store";
 import { showError, showSuccess } from "@/lib/toast";
-import { assignedWaiterMatches, canonicalWaiterName, waiterCanAccessAssignedTable } from "@/lib/waiter-identity";
+import {
+  assignedWaiterMatches,
+  canonicalWaiterName,
+  waiterCanAccessAssignedTable,
+  tableAssignedTo,
+} from "@/lib/waiter-identity";
 
 export const Route = createFileRoute("/app/tables")({ component: TablesPage });
 
@@ -212,7 +217,7 @@ function TablesPage() {
         const selectedWaiter = waiters.find((waiter) => waiter.name === waiterFilter);
         rows = rows.filter(
           (table) =>
-            assignedWaiterMatches(table.server, selectedWaiter ?? waiterFilter) ||
+            tableAssignedTo(table, selectedWaiter ?? waiterFilter) ||
             assignedWaiterMatches(table.activeOrder?.waiter, selectedWaiter ?? waiterFilter),
         );
       }
@@ -2199,7 +2204,7 @@ function AssignTablesModal({
     const initialWaiter = waiters[0]?.name;
     if (!initialWaiter) return [];
     return tables
-      .filter((table) => assignedWaiterMatches(table.server, { name: initialWaiter }))
+      .filter((table) => tableAssignedTo(table, { name: initialWaiter }))
       .map((table) => table.id);
   });
   const [replaceExisting, setReplaceExisting] = useState(true);
@@ -2220,7 +2225,7 @@ function AssignTablesModal({
     // otherwise checkbox selections reset while the user is picking tables.
     setSelectedIds(
       tables
-        .filter((table) => assignedWaiterMatches(table.server, { name: waiterName }))
+        .filter((table) => tableAssignedTo(table, { name: waiterName }))
         .map((table) => table.id),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally waiter-only
@@ -2248,7 +2253,7 @@ function AssignTablesModal({
       );
       return;
     }
-    if (!selectedIds.includes(id) && tableHasOpenOrder(table) && !assignedWaiterMatches(table.server, { name: waiterName })) {
+    if (!selectedIds.includes(id) && tableHasOpenOrder(table) && !tableAssignedTo(table, { name: waiterName })) {
       showError(
         t(
           "Clear open orders on this table before assigning a waiter.",
@@ -2267,7 +2272,7 @@ function AssignTablesModal({
       const next = new Set(current);
       for (const table of visible) {
         if (tableLockedToOther(table)) continue;
-        if (tableHasOpenOrder(table) && !assignedWaiterMatches(table.server, { name: waiterName })) continue;
+        if (tableHasOpenOrder(table) && !tableAssignedTo(table, { name: waiterName })) continue;
         next.add(table.id);
       }
       return [...next];
@@ -2366,7 +2371,7 @@ function AssignTablesModal({
               visible.map((table) => {
                 const checked = selectedIds.includes(table.id);
                 const locked = tableLockedToOther(table);
-                const blockedByOrder = tableHasOpenOrder(table) && !assignedWaiterMatches(table.server, { name: waiterName }) && !locked;
+                const blockedByOrder = tableHasOpenOrder(table) && !tableAssignedTo(table, { name: waiterName }) && !locked;
                 const disabled = locked || blockedByOrder;
                 return (
                   <label

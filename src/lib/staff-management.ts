@@ -1,3 +1,4 @@
+import { normalizePersonKey } from "@/lib/waiter-identity";
 import type { AuthUser } from "@/lib/auth-context";
 import type { CentralStockLocation } from "@/lib/stock-management";
 import { CENTRAL_STOCK_LOCATIONS, isStoreAssignmentRole } from "@/lib/stock-management";
@@ -755,4 +756,38 @@ export function accountLabel(member: Pick<StaffMemberView, "hasLoginAccount" | "
   if (!member.hasLoginAccount) return "No Account";
   if (member.accountStatus === "Active") return "Account Active";
   return member.accountStatus;
+}
+
+const FORMER_STAFF_STATUSES: readonly EmploymentStatus[] = ["Resigned", "Terminated", "Archived"];
+
+/**
+ * Staff names must be unique among current staff: bills, tables and reports show the
+ * name, so two people called "Eden" could not be told apart. Compared ignoring case,
+ * spacing and punctuation (the same rule the server enforces on login accounts).
+ * Returns the existing name that clashes, or null. Former staff do not block a name.
+ */
+export function findDuplicateStaffName(
+  name: string,
+  people: {
+    accounts: readonly { id: string; name: string }[];
+    staffOnly?: readonly StaffMemberOnly[];
+  },
+  exceptIds: readonly (string | undefined)[] = [],
+): string | null {
+  const key = normalizePersonKey(name);
+  if (!key) return null;
+  const skip = new Set(exceptIds.filter((id): id is string => Boolean(id)));
+  for (const account of people.accounts) {
+    if (!skip.has(account.id) && normalizePersonKey(account.name) === key) return account.name;
+  }
+  for (const member of people.staffOnly ?? []) {
+    if (skip.has(member.id) || (member.linkedUserId && skip.has(member.linkedUserId))) continue;
+    if (FORMER_STAFF_STATUSES.includes(member.employmentStatus)) continue;
+    if (normalizePersonKey(member.name) === key) return member.name;
+  }
+  return null;
+}
+
+export function duplicateStaffNameMessage(existing: string) {
+  return `A staff member named "${existing}" already exists. Use a different name, e.g. "${existing} 2" or add a surname.`;
 }

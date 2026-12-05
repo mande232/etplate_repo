@@ -8,7 +8,9 @@ import {
 import { isFinalOrderStatus, type Order, type ProductionStation } from "./demo-data.ts";
 import { canApproveReturnOrder, summarizeReturnRequestedLines } from "./orders-ops.ts";
 import { ordersWithPendingWaiterTransfer } from "./waiter-bill-transfer.ts";
-import { assignedWaiterMatches } from "./waiter-identity.ts";
+import {
+  orderOwnedBy,
+} from "./waiter-identity.ts";
 import type { AppLang } from "./lang-context.ts";
 import { orderLineName, selectText } from "./i18n.ts";
 import { failedJobReprintRequest, type PrintJob } from "./print-jobs.ts";
@@ -600,8 +602,7 @@ export function getNotificationsForUser(
       .filter(
         (order) =>
           !isFinalOrderStatus(order.status) &&
-          (assignedWaiterMatches(order.waiter, user) ||
-            assignedWaiterMatches(order.orderedByWaiter, user)),
+          (orderOwnedBy(order, user)),
       )
       .forEach((order) => {
         notifications.push({

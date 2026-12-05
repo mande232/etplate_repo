@@ -29,7 +29,11 @@ import {
   canApproveWaiterBillTransfers,
   useAuth,
 } from "@/lib/auth-context";
-import { assignedWaiterMatches } from "@/lib/waiter-identity";
+import {
+  assignedWaiterMatches,
+  orderOwnedBy,
+  staffMatches,
+} from "@/lib/waiter-identity";
 import { orderLineName, useT } from "@/lib/i18n";
 import { showError, showSuccess } from "@/lib/toast";
 import { useLang } from "@/lib/lang-context";
@@ -291,8 +295,7 @@ function Orders() {
       isWaiter && user
         ? store.orders.filter(
             (order) =>
-              assignedWaiterMatches(order.waiter, user) ||
-              assignedWaiterMatches(order.orderedByWaiter, user),
+              orderOwnedBy(order, user),
           )
         : store.orders,
     [isWaiter, user, store.orders],
@@ -313,7 +316,7 @@ function Orders() {
     const waiterScoped =
       isWaiter && user
         ? buildDashboardTodaySlice(
-            store.salesRecords.filter((row) => assignedWaiterMatches(row.waiter, user)),
+            store.salesRecords.filter((row) => staffMatches(row.waiterId, row.waiter, user)),
             [],
             [],
             stockModule.closings,
@@ -350,8 +353,7 @@ function Orders() {
       isWaiter && user
         ? workspaceOrders.filter(
             (order) =>
-              assignedWaiterMatches(order.waiter, user) ||
-              assignedWaiterMatches(order.orderedByWaiter, user),
+              orderOwnedBy(order, user),
           )
         : workspaceOrders;
     const filtered = filterOrders(waiterScoped, filters, {

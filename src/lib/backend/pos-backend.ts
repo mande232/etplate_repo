@@ -50,6 +50,10 @@ type MenuItemRow = {
   single_price?: number | string | null;
   double_price?: number | string | null;
   half_bottle_price?: number | string | null;
+  vvip_price?: number | string | null;
+  vvip_single_price?: number | string | null;
+  vvip_double_price?: number | string | null;
+  vvip_half_bottle_price?: number | string | null;
   cost: number | string;
   station: string;
   emoji: string;
@@ -74,11 +78,53 @@ type TableRow = {
   status: Table["status"];
   guests: number | null;
   server: string | null;
+  server_id?: string | null;
   open_min: number | null;
   total: number | string | null;
 };
 
-type OrderRow = {
+/** Order staff-id columns and the Order field each maps to. Settled by the server. */
+const ORDER_STAFF_ID_COLUMNS = [
+  ["waiter_id", "waiterId"],
+  ["ordered_by_waiter_id", "orderedByWaiterId"],
+  ["entered_by_cashier_id", "enteredByCashierId"],
+  ["receipt_generated_by_id", "receiptGeneratedById"],
+  ["closed_by_cashier_id", "closedByCashierId"],
+  ["waiter_transfer_requested_to_id", "waiterTransferRequestedToId"],
+] as const satisfies readonly (readonly [string, keyof Order])[];
+
+type OrderStaffIdColumn = (typeof ORDER_STAFF_ID_COLUMNS)[number][0];
+
+function orderStaffIdsFromRow(row: Partial<Record<OrderStaffIdColumn, string | null>>) {
+  const ids: Partial<Pick<Order, (typeof ORDER_STAFF_ID_COLUMNS)[number][1]>> = {};
+  for (const [column, field] of ORDER_STAFF_ID_COLUMNS) {
+    const value = row[column];
+    if (typeof value === "string" && value) ids[field] = value;
+  }
+  return ids;
+}
+
+function orderStaffIdsToRow(order: Order) {
+  const row: Partial<Record<OrderStaffIdColumn, string | null>> = {};
+  for (const [column, field] of ORDER_STAFF_ID_COLUMNS) row[column] = order[field] ?? null;
+  return row;
+}
+
+/** Apply the staff ids the server settled on save (`staffIds[orderId]`). Same object if unchanged. */
+export function applyOrderStaffIds(order: Order, ids: Record<string, string | null> | undefined): Order {
+  if (!ids) return order;
+  let next: Order | null = null;
+  for (const [column, field] of ORDER_STAFF_ID_COLUMNS) {
+    if (!(column in ids)) continue;
+    const value = ids[column] || undefined;
+    if ((order[field] ?? undefined) === value) continue;
+    next ??= { ...order };
+    next[field] = value;
+  }
+  return next ?? order;
+}
+
+type OrderRow = Partial<Record<OrderStaffIdColumn, string | null>> & {
   id: string;
   version?: number | string | null;
   order_no: string;
@@ -365,6 +411,8 @@ function menuItemFromRow(row: MenuItemRow): MenuItem {
       ? Math.round((migratedDouble / 2) * 100) / 100
       : undefined;
   const bottlePrice = numberFrom(row.price);
+  const optionalPrice = (value: number | string | null | undefined) =>
+    value === null || value === undefined ? undefined : numberFrom(value);
   const migratedHalf =
     isSpirits && halfFromRow == null && bottlePrice > 0
       ? Math.round((bottlePrice / 2) * 100) / 100
@@ -379,6 +427,10 @@ function menuItemFromRow(row: MenuItemRow): MenuItem {
     singlePrice: singleFromRow ?? migratedSingle,
     doublePrice: doubleFromRow ?? migratedDouble,
     halfBottlePrice: halfFromRow ?? migratedHalf,
+    vvipPrice: optionalPrice(row.vvip_price),
+    vvipSinglePrice: isSpirits ? optionalPrice(row.vvip_single_price) : undefined,
+    vvipDoublePrice: isSpirits ? optionalPrice(row.vvip_double_price) : undefined,
+    vvipHalfBottlePrice: isSpirits ? optionalPrice(row.vvip_half_bottle_price) : undefined,
     cost: numberFrom(row.cost),
     station,
     emoji: textFrom(row.emoji),
@@ -402,6 +454,10 @@ function menuItemToRow(item: MenuItem, options?: { includeUnitLabel?: boolean })
     single_price: item.singlePrice ?? null,
     double_price: item.doublePrice ?? null,
     half_bottle_price: item.halfBottlePrice ?? null,
+    vvip_price: item.vvipPrice ?? null,
+    vvip_single_price: item.vvipSinglePrice ?? null,
+    vvip_double_price: item.vvipDoublePrice ?? null,
+    vvip_half_bottle_price: item.vvipHalfBottlePrice ?? null,
     cost: item.cost,
     station: item.station,
     emoji: item.emoji ?? "",
@@ -438,6 +494,7 @@ function tableFromRow(row: TableRow): Table {
     status: row.status,
     guests: row.guests ?? undefined,
     server: row.server ?? undefined,
+    serverId: row.server_id ?? undefined,
     openMin: row.open_min ?? undefined,
     total: row.total === null ? undefined : numberFrom(row.total),
   };
@@ -452,6 +509,7 @@ function tableToRow(table: Table) {
     status: table.status,
     guests: nullable(table.guests),
     server: nullable(table.server),
+    server_id: nullable(table.serverId),
     open_min: nullable(table.openMin),
     total: nullable(table.total),
     active: true,
@@ -472,6 +530,7 @@ function orderFromRow(row: OrderRow): Order {
     orderedByWaiter: row.ordered_by_waiter,
     waiter: row.waiter,
     enteredByCashier: row.entered_by_cashier,
+    ...orderStaffIdsFromRow(row),
     server: row.server ?? undefined,
     items: arrayFrom(row.items),
     stationTickets: arrayFrom(row.station_tickets),
@@ -547,6 +606,7 @@ function orderToRow(order: Order) {
     ordered_by_waiter: order.orderedByWaiter,
     waiter: order.waiter,
     entered_by_cashier: order.enteredByCashier,
+    ...orderStaffIdsToRow(order),
     server: nullable(order.server),
     items: order.items,
     station_tickets: order.stationTickets,
@@ -1178,9 +1238,18 @@ export type OrderSaveOutcome = {
   conflicts: Order[];
   /** Orders deleted on the server; drop them locally. */
   gone: string[];
+  /**
+   * Not written: this user may not change them (another waiter's bill, or staff the
+   * restaurant does not have). The server's copy, or null for a refused new order.
+   */
+  forbidden: { id: string; order: Order | null }[];
+  /** Staff ids the server settled on each saved order. */
+  staffIds: Record<string, Record<string, string | null>>;
 };
 
 type OrderSaveResponse = {
+  forbidden?: (OrderRow | { id: string })[];
+  staffIds?: Record<string, Record<string, string | null>>;
   saved?: string[];
   versions?: Record<string, number>;
   orderNos?: Record<string, string>;
@@ -1198,7 +1267,15 @@ export async function syncBackendOrders(
   orders: Order[],
   baseVersion: (order: Order) => number | undefined = (order) => order.version,
 ): Promise<OrderSaveOutcome> {
-  const outcome: OrderSaveOutcome = { saved: [], versions: {}, orderNos: {}, conflicts: [], gone: [] };
+  const outcome: OrderSaveOutcome = {
+    saved: [],
+    versions: {},
+    orderNos: {},
+    conflicts: [],
+    gone: [],
+    forbidden: [],
+    staffIds: {},
+  };
   const rows = orders.map((order) => {
     const version = baseVersion(order);
     return version === undefined ? orderToRow(order) : { ...orderToRow(order), version };
@@ -1210,6 +1287,10 @@ export async function syncBackendOrders(
     Object.assign(outcome.orderNos, result?.orderNos ?? {});
     outcome.conflicts.push(...(result?.conflicts ?? []).map(orderFromRow));
     outcome.gone.push(...(result?.gone ?? []));
+    Object.assign(outcome.staffIds, result?.staffIds ?? {});
+    for (const row of result?.forbidden ?? []) {
+      outcome.forbidden.push({ id: row.id, order: "order_no" in row ? orderFromRow(row) : null });
+    }
   }
   return outcome;
 }

@@ -4,6 +4,7 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { WaiterDashboard } from "@/components/dashboard/waiter-dashboard";
 import { CashierDashboard } from "@/components/dashboard/cashier-dashboard";
+import { PurchaserDashboard } from "@/components/dashboard/purchaser-dashboard";
 import { Card, Chip, PageHeader, Stat } from "@/components/ui-kit";
 import {
   formatDashboardMoney,
@@ -14,7 +15,9 @@ import { BRANCHES, isFinalOrderStatus } from "@/lib/demo-data";
 import { useAuth } from "@/lib/auth-context";
 import { useLang } from "@/lib/lang-context";
 import { useStore } from "@/lib/store";
-import { assignedWaiterMatches } from "@/lib/waiter-identity";
+import {
+  orderOwnedBy,
+} from "@/lib/waiter-identity";
 import { resolveBranchDashboardPeriodStart, useStockManagementModule } from "@/lib/stock-management";
 import { isOrderToday } from "@/lib/orders-ops";
 import {
@@ -128,6 +131,10 @@ function Dashboard() {
   if (user && user.role === "Cashier") {
     // One dashboard only — mounting both mobile+desktop used to run stock hooks twice.
     return <CashierHome />;
+  }
+
+  if (user && user.role === "Procurement Officer") {
+    return <PurchaserDashboard />;
   }
 
   if (user && isOperationalDashboardRole(user.role)) {
@@ -752,12 +759,12 @@ function OperationsDashboard() {
 
   const waiterDay = useMemo(() => {
     if (!user || user.role !== "Waiter") return null;
-    return summarizeWaiterDay(store.orders, store.salesRecords, user.name);
+    return summarizeWaiterDay(store.orders, store.salesRecords, user);
   }, [store.orders, store.salesRecords, user]);
 
   const todayClosing = useMemo(() => {
     if (!user || user.role !== "Waiter") return null;
-    return todayWaiterClosing(waiterClosings, user.name);
+    return todayWaiterClosing(waiterClosings, user);
   }, [user, waiterClosings]);
 
   if (!user) return null;
@@ -775,11 +782,11 @@ function OperationsDashboard() {
   );
   const stations = stationsForRole(user.role, store.menuStations);
   const isWaiter = user.role === "Waiter";
-  const closedToday = isWaiter ? hasWaiterClosedToday(waiterClosings, user.name) : false;
+  const closedToday = isWaiter ? hasWaiterClosedToday(waiterClosings, user) : false;
 
   function submitWaiterClosing() {
     if (!user || !waiterDay) return;
-    const blockers = waiterClosingBlockers(store.orders, user.name);
+    const blockers = waiterClosingBlockers(store.orders, user);
     if (blockers.length > 0) {
       showError(
         t(
@@ -841,8 +848,7 @@ function OperationsDashboard() {
   const myOpenOrders = store.orders.filter(
     (order) =>
       !isFinalOrderStatus(order.status) &&
-      (assignedWaiterMatches(order.waiter, user) ||
-        assignedWaiterMatches(order.orderedByWaiter, user)),
+      (orderOwnedBy(order, user)),
   );
   const openStockRequests = notifications.filter((item) => item.kind === "stock-request").length;
   const openStockTransfers = notifications.filter((item) => item.kind === "stock-transfer").length;

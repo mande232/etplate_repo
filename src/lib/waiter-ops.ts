@@ -1,6 +1,7 @@
 import { isFinalOrderStatus, type Order, type SalesRecord } from "./demo-data.ts";
 import { dateKey, dateKeyFromDateTime, salesRecordTimestamp } from "./sales-analytics.ts";
 import { openBillsOwnedByWaiter } from "./waiter-bill-transfer.ts";
+import { orderOwnedBy, staffMatches, type StaffRef } from "./waiter-identity.ts";
 import type { StoredReceipt } from "./stored-receipts.ts";
 
 export const WAITER_CLOSINGS_MODULE_KEY = "waiter-closings";
@@ -48,6 +49,8 @@ export type WaiterClosingSheet = {
 export type WaiterClosingRecord = {
   id: string;
   waiter: string;
+  /** Profile id of the waiter; closings match on it when both sides have one. */
+  waiterId?: string;
   date: string;
   closedAt: string;
   ordersCreated: number;
@@ -62,6 +65,7 @@ export type WaiterClosingRecord = {
 
 export type WaiterDaySummary = {
   waiter: string;
+  waiterId?: string;
   date: string;
   ordersCreated: number;
   openBills: number;
@@ -82,8 +86,24 @@ function namesMatch(left?: string | null, right?: string | null) {
   return (left ?? "").trim().toLowerCase() === (right ?? "").trim().toLowerCase();
 }
 
-function orderBelongsToWaiter(order: Order, waiter: string) {
-  return namesMatch(order.orderedByWaiter, waiter) || namesMatch(order.waiter, waiter);
+/** Display name of a waiter reference (name string or `{ id, name }`). */
+function waiterLabel(waiter: StaffRef) {
+  return (typeof waiter === "string" ? waiter : (waiter?.name ?? "")).trim();
+}
+
+function waiterId(waiter: StaffRef) {
+  return typeof waiter === "object" && waiter ? waiter.id || undefined : undefined;
+}
+
+function orderBelongsToWaiter(order: Order, waiter: StaffRef) {
+  return orderOwnedBy(order, waiter);
+}
+
+/** A closing record belongs to this waiter (by id when both have one, else exact name). */
+function closingIsFor(row: { waiter: string; waiterId?: string }, waiter: StaffRef) {
+  const id = waiterId(waiter);
+  if (row.waiterId && id) return row.waiterId === id;
+  return namesMatch(row.waiter, waiterLabel(waiter));
 }
 
 function orderDateKey(order: Order) {
@@ -108,14 +128,14 @@ function orderIsServed(order: Order) {
 
 export function waiterDayOrders(
   orders: readonly Order[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
   afterIso?: string,
 ) {
-  const name = waiter.trim();
+  const name = waiterLabel(waiter);
   const cutoff = afterIso ? Date.parse(afterIso) : Number.NaN;
   return orders
-    .filter((order) => orderBelongsToWaiter(order, name) && orderDateKey(order) === date)
+    .filter((order) => orderBelongsToWaiter(order, waiter) && orderDateKey(order) === date)
     .filter((order) => {
       if (!Number.isFinite(cutoff)) return true;
       const stamp = Date.parse(orderTimestamp(order));
@@ -127,7 +147,7 @@ export function waiterDayOrders(
 
 export function lastWaiterClosingToday(
   closings: readonly WaiterClosingRecord[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
 ) {
   return todayWaiterClosing(closings, waiter, date);
@@ -136,7 +156,7 @@ export function lastWaiterClosingToday(
 /** Dashboard bills belong to the selected day, even before any cash-up exists. */
 export function waiterDayOpenBills(
   orders: readonly Order[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
   afterIso?: string,
 ) {
@@ -149,12 +169,12 @@ export function waiterDayOpenBills(
 
 function salesInWaiterSession(
   salesRecords: readonly SalesRecord[],
-  waiter: string,
+  waiter: StaffRef,
   date: string,
   afterIso?: string,
 ) {
   return salesRecords.filter((row) => {
-    if (row.date !== date || !namesMatch(row.waiter, waiter) || row.qty <= 0 || row.revenue <= 0) {
+    if (row.date !== date || !staffMatches(row.waiterId, row.waiter, waiter) || row.qty <= 0 || row.revenue <= 0) {
       return false;
     }
     if (!afterIso) return true;
@@ -165,16 +185,16 @@ function salesInWaiterSession(
 
 export function buildWaiterClosingSheet(
   orders: readonly Order[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
   afterIso?: string,
   salesRecords: readonly SalesRecord[] = [],
   storedReceipts: readonly StoredReceipt[] = [],
 ): WaiterClosingSheet {
-  const name = waiter.trim();
-  const dayOrders = waiterDayOrders(orders, name, date, afterIso);
-  const openBills = waiterDayOpenBills(orders, name, date, afterIso);
-  const collectedSales = salesInWaiterSession(salesRecords, name, date, afterIso);
+  const name = waiterLabel(waiter);
+  const dayOrders = waiterDayOrders(orders, waiter, date, afterIso);
+  const openBills = waiterDayOpenBills(orders, waiter, date, afterIso);
+  const collectedSales = salesInWaiterSession(salesRecords, waiter, date, afterIso);
 
   // Prefer paid sales lines for the receipt body; fall back to day orders when sales are empty.
   const orderRows: WaiterClosingOrderRow[] = (() => {
@@ -342,14 +362,14 @@ export function isUnpaidLiveOrder(order: Order) {
 export function summarizeWaiterDay(
   orders: readonly Order[],
   salesRecords: readonly SalesRecord[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
   afterIso?: string,
 ): WaiterDaySummary {
-  const name = waiter.trim();
-  const dayOrders = waiterDayOrders(orders, name, date, afterIso);
-  const openBills = waiterDayOpenBills(orders, name, date, afterIso);
-  const collected = salesInWaiterSession(salesRecords, name, date, afterIso);
+  const name = waiterLabel(waiter);
+  const dayOrders = waiterDayOrders(orders, waiter, date, afterIso);
+  const openBills = waiterDayOpenBills(orders, waiter, date, afterIso);
+  const collected = salesInWaiterSession(salesRecords, waiter, date, afterIso);
   const voidsReturns = dayOrders
     .filter((order) => order.status === "CANCELLED" || order.status === "RETURNED")
     .reduce((sum, order) => sum + order.total, 0);
@@ -364,6 +384,7 @@ export function summarizeWaiterDay(
 
   return {
     waiter: name,
+    waiterId: waiterId(waiter),
     date,
     ordersCreated: dayOrders.length,
     openBills: openBills.length,
@@ -376,7 +397,7 @@ export function summarizeWaiterDay(
   };
 }
 
-export function waiterClosingBlockers(orders: readonly Order[], waiter: string) {
+export function waiterClosingBlockers(orders: readonly Order[], waiter: StaffRef) {
   return openBillsOwnedByWaiter(orders, waiter).map((order) => ({
     orderId: order.id,
     orderNo: order.orderNo,
@@ -389,18 +410,18 @@ export function waiterClosingBlockers(orders: readonly Order[], waiter: string) 
 
 export function hasWaiterClosedToday(
   closings: readonly WaiterClosingRecord[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
 ) {
-  return closings.some((row) => row.date === date && namesMatch(row.waiter, waiter));
+  return closings.some((row) => row.date === date && closingIsFor(row, waiter));
 }
 
 export function todayWaiterClosing(
   closings: readonly WaiterClosingRecord[],
-  waiter: string,
+  waiter: StaffRef,
   date = dateKey(),
 ) {
-  const matches = closings.filter((row) => row.date === date && namesMatch(row.waiter, waiter));
+  const matches = closings.filter((row) => row.date === date && closingIsFor(row, waiter));
   if (matches.length === 0) return null;
   return matches.sort((a, b) => b.closedAt.localeCompare(a.closedAt))[0] ?? null;
 }
@@ -412,8 +433,10 @@ export function buildWaiterClosingRecord(
 ): WaiterClosingRecord {
   const closedAt = new Date().toISOString();
   return {
-    id: `wc-${summary.date}-${summary.waiter.trim().toLowerCase().replace(/\s+/g, "-")}`,
+    // Keyed by profile id when known: two waiters may share a name.
+    id: `wc-${summary.date}-${summary.waiterId ?? summary.waiter.trim().toLowerCase().replace(/\s+/g, "-")}`,
     waiter: summary.waiter,
+    waiterId: summary.waiterId,
     date: summary.date,
     closedAt,
     ordersCreated: summary.ordersCreated,

@@ -90,6 +90,7 @@ export function newStockItemForMenuItem(
     purchasePrice: Number(menuItem.cost) || 0,
     sellingPrice: Number(menuItem.price) || 0,
     vipSellingPrice: menuItem.vipPrice,
+    vvipSellingPrice: menuItem.vvipPrice,
     reorderLevel: 10,
     currentStock: 0,
     preferredLocation: "Store 1",

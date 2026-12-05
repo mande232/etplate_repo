@@ -76,18 +76,18 @@ test("rejectOpenBillsTransferRequest clears pending handoff", () => {
   assert.equal(rejected.nextOrders[0]?.waiter, "Hanna");
 });
 
-test("openBillsOwnedByWaiter matches short and full waiter names", () => {
+test("openBillsOwnedByWaiter keeps waiters with similar names apart", () => {
   const orders: Order[] = [
-    bill({ id: "open-a", waiter: "Hanna Tadesse", status: "NEW" }),
-    bill({ id: "open-b", waiter: "Abel", status: "NEW", tableNumber: "4" }),
+    bill({ id: "open-a", waiter: "Fasika", status: "NEW" }),
+    bill({ id: "open-b", waiter: "Fasika 1", status: "NEW", tableNumber: "4" }),
   ];
   assert.deepEqual(
-    openBillsOwnedByWaiter(orders, "Hanna").map((order) => order.id),
+    openBillsOwnedByWaiter(orders, "Fasika").map((order) => order.id),
     ["open-a"],
   );
   assert.deepEqual(
-    openBillsOwnedByWaiter(orders, "Hanna Tadesse").map((order) => order.id),
-    ["open-a"],
+    openBillsOwnedByWaiter(orders, "fasika 1").map((order) => order.id),
+    ["open-b"],
   );
 });
 

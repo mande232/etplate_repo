@@ -90,6 +90,18 @@ export function MenuItemDrawer({ insight, onClose, onEdit, readOnly }: MenuItemD
               {item.vipPrice != null && (
                 <div><dt className="text-muted-foreground text-xs">{t("VIP price", "VIP ዋጋ")}</dt><dd className="font-mono">{formatETB(item.vipPrice)}</dd></div>
               )}
+              {item.vvipPrice != null && (
+                <div><dt className="text-muted-foreground text-xs">{t("VVIP price", "VVIP ዋጋ")}</dt><dd className="font-mono">{formatETB(item.vvipPrice)}</dd></div>
+              )}
+              {item.vvipSinglePrice != null && (
+                <div><dt className="text-muted-foreground text-xs">{t("VVIP single", "VVIP ነጠላ")}</dt><dd className="font-mono">{formatETB(item.vvipSinglePrice)}</dd></div>
+              )}
+              {item.vvipDoublePrice != null && (
+                <div><dt className="text-muted-foreground text-xs">{t("VVIP double", "VVIP ድርብ")}</dt><dd className="font-mono">{formatETB(item.vvipDoublePrice)}</dd></div>
+              )}
+              {item.vvipHalfBottlePrice != null && (
+                <div><dt className="text-muted-foreground text-xs">{t("VVIP half bottle", "VVIP ግማሽ ጠርሙስ")}</dt><dd className="font-mono">{formatETB(item.vvipHalfBottlePrice)}</dd></div>
+              )}
             </dl>
             {priceIssues.length > 0 && (
               <div className="mt-2 rounded-lg border border-gold/40 bg-gold/10 p-2 text-xs">

@@ -51,6 +51,15 @@ import { isPosMenuStockDisconnected } from "@/lib/system-settings";
 import { useStore } from "@/lib/store";
 import { resolveProductionStation, stationTone } from "@/lib/stations";
 import {
+  isSpiritMenuItem,
+  itemPriceForTier,
+  menuPriceForArea,
+  seatingTier,
+  spiritModeFromUnitLabel,
+  spiritPourPrice,
+  type SpiritMode,
+} from "@/lib/seating-price";
+import {
   isButcherStation,
   isKitchenStation,
   preferencesForStation,
@@ -64,7 +73,13 @@ import {
 } from "@/lib/orders-realtime";
 import { showError, showSuccess } from "@/lib/toast";
 import { openBillsOwnedByWaiter, ordersWithPendingWaiterTransfer } from "@/lib/waiter-bill-transfer";
-import { assignedWaiterMatches, waiterCanAccessAssignedTable } from "@/lib/waiter-identity";
+import {
+  assignedWaiterMatches,
+  waiterCanAccessAssignedTable,
+  orderOwnedBy,
+  orderWaiterIs,
+  tableAssignedTo,
+} from "@/lib/waiter-identity";
 import { isStaffConsumptionStationOrder } from "@/lib/staff-consumption";
 import {
   canApproveReturnOrder,
@@ -126,7 +141,6 @@ type Line = {
   preferences?: string[];
   note?: string;
 };
-type SpiritMode = "bottle" | "half" | "single" | "double";
 type OpenBillQuickFilter = "all" | "pay" | "receipt" | "pending" | "return";
 type OpenBillSort = "newest" | "table" | "amount" | "waiter";
 type DraftSelection = { item: MenuItem; qty: number; mode: SpiritMode };
@@ -184,40 +198,18 @@ function isBonoMenuItem(item: MenuItem, stations: readonly string[], area?: stri
   return isButcherStation(station) || isKitchenStation(station);
 }
 
-function isSpiritMenuItem(item: MenuItem) {
-  const category = item.category.trim().toLowerCase();
-  return category.includes("spirit") || category.includes("whisky") || category.includes("whiskey");
-}
-
-function isVipSeatingArea(area: string) {
-  return area.trim().toLowerCase().includes("vip");
-}
-
 function itemPriceForArea(item: MenuItem, area: string) {
-  if (isSpiritMenuItem(item)) return item.price;
-  return isVipSeatingArea(area) && item.vipPrice != null ? item.vipPrice : item.price;
+  return itemPriceForTier(item, seatingTier(area));
 }
 
 function linePriceForArea(line: Line, area: string) {
-  if (isSpiritMenuItem(line.item)) return line.unitPrice;
-  return isVipSeatingArea(area) && line.item.vipPrice != null ? line.item.vipPrice : line.item.price;
+  return menuPriceForArea(line.item, area, spiritModeFromUnitLabel(line.unitLabel));
 }
 
-function spiritPourPrice(item: MenuItem, mode: SpiritMode): number | null {
-  if (mode === "single") return item.singlePrice ?? null;
-  if (mode === "double") return item.doublePrice ?? null;
-  if (mode === "half") {
-    if (item.halfBottlePrice != null) return item.halfBottlePrice;
-    if (item.price > 0) return Math.round((item.price / 2) * 100) / 100;
-    return null;
-  }
-  return item.price;
-}
-
-function spiritModeEnabled(item: MenuItem, mode: SpiritMode) {
-  if (mode === "bottle") return item.price > 0;
-  if (mode === "half") return spiritPourPrice(item, "half") != null;
-  return spiritPourPrice(item, mode) != null;
+function spiritModeEnabled(item: MenuItem, mode: SpiritMode, area: string) {
+  const price = spiritPourPrice(item, mode, seatingTier(area));
+  if (mode === "bottle") return price != null && price > 0;
+  return price != null;
 }
 
 function itemQtyStep(item: MenuItem, stations: readonly string[]) {
@@ -258,8 +250,8 @@ function itemUnitLabel(item: MenuItem, stations: readonly string[]) {
   return item.unitLabel ?? "each";
 }
 
-function getSpiritPrice(item: MenuItem, mode: SpiritMode) {
-  return spiritPourPrice(item, mode) ?? item.price;
+function getSpiritPrice(item: MenuItem, mode: SpiritMode, area: string) {
+  return spiritPourPrice(item, mode, seatingTier(area)) ?? item.price;
 }
 
 function getSpiritUnitLabel(mode: SpiritMode) {
@@ -899,8 +891,7 @@ function POS() {
         ? openOrders
         : openOrders.filter(
             (order) =>
-              assignedWaiterMatches(order.waiter, user) ||
-              assignedWaiterMatches(order.orderedByWaiter, user),
+              orderOwnedBy(order, user),
           ),
     [canManageBills, openOrders, user],
   );
@@ -1116,7 +1107,7 @@ function POS() {
     // Cashiers/managers: seat must be unassigned or assigned to the selected waiter,
     // and must not have another waiter's live bill.
     if (selectedFloorTable?.server?.trim()) {
-      if (!assignedWaiterMatches(selectedFloorTable.server, identity)) return false;
+      if (!tableAssignedTo(selectedFloorTable, identity)) return false;
     }
     if (
       selectedFloorTable?.status === "Available" ||
@@ -1130,8 +1121,7 @@ function POS() {
         namesMatch(order.area, area) &&
         namesMatch(order.tableNumber, tableNumber) &&
         !(
-          assignedWaiterMatches(order.waiter, identity) ||
-          assignedWaiterMatches(order.orderedByWaiter, identity)
+          orderOwnedBy(order, identity)
         ),
     );
     return !foreignLive;
@@ -1420,8 +1410,11 @@ function POS() {
 
   function openItem(item: MenuItem) {
     if (isSpiritMenuItem(item)) {
-      const defaultMode: SpiritMode =
-        item.doublePrice != null ? "double" : item.singlePrice != null ? "single" : "bottle";
+      const defaultMode: SpiritMode = spiritModeEnabled(item, "double", area)
+        ? "double"
+        : spiritModeEnabled(item, "single", area)
+          ? "single"
+          : "bottle";
       setDraftSelection({ item, qty: 1, mode: defaultMode });
       return;
     }
@@ -1454,7 +1447,7 @@ function POS() {
     addToCart({
       item,
       qty: normalizeQty(qty),
-      unitPrice: isSpirit ? getSpiritPrice(item, mode) : itemPriceForArea(item, area),
+      unitPrice: isSpirit ? getSpiritPrice(item, mode, area) : itemPriceForArea(item, area),
       unitLabel: isSpirit ? getSpiritUnitLabel(mode) : isMeat ? "kg" : (item.unitLabel ?? undefined),
       qtyStep,
     });
@@ -1612,7 +1605,7 @@ function POS() {
 
   function startAddToOrder(order: Order) {
     if (!canAddItemsToOrder(order)) return;
-    if (!canManageBills && !assignedWaiterMatches(order.waiter, user)) return;
+    if (!canManageBills && !orderWaiterIs(order, user)) return;
     if (isWaiter && !isPosPrinterVerifiedForOrdering(loadPosPrinterVerification())) {
       showError(
         t(
@@ -1671,11 +1664,11 @@ function POS() {
       if (
         (mode === "add" || !mode) &&
         canAddItemsToOrder(order) &&
-        (canManageBills || assignedWaiterMatches(order.waiter, user) || assignedWaiterMatches(order.orderedByWaiter, user))
+        (canManageBills || orderOwnedBy(order, user))
       ) {
         startAddToOrder(order);
         applied = true;
-      } else if (canManageBills || assignedWaiterMatches(order.waiter, user) || assignedWaiterMatches(order.orderedByWaiter, user)) {
+      } else if (canManageBills || orderOwnedBy(order, user)) {
         setArea(order.area);
         setTableNumber(order.tableNumber);
         if (!isWaiter) setWaiter(order.waiter);
@@ -1793,11 +1786,9 @@ function POS() {
           canAddItemsToOrder(order) &&
           namesMatch(order.area, area) &&
           namesMatch(order.tableNumber, tableNumber) &&
-          (assignedWaiterMatches(order.waiter, selectedWaiter) ||
-            assignedWaiterMatches(order.orderedByWaiter, selectedWaiter) ||
+          (orderOwnedBy(order, selectedWaiter) ||
             (isWaiter &&
-              (assignedWaiterMatches(order.waiter, user) ||
-                assignedWaiterMatches(order.orderedByWaiter, user)))),
+              (orderOwnedBy(order, user)))),
       );
       const addTarget = pinnedBill ?? openOnTable ?? null;
 
@@ -1915,7 +1906,7 @@ function POS() {
   }
 
   function openTicketPreview(order: Order) {
-    if (!canManageBills && !(isWaiter && (assignedWaiterMatches(order.waiter, user) || assignedWaiterMatches(order.orderedByWaiter, user)))) {
+    if (!canManageBills && !(isWaiter && (orderOwnedBy(order, user)))) {
       return;
     }
     if (isWaiter && !isPosPrinterVerifiedForOrdering(loadPosPrinterVerification())) {
@@ -3320,7 +3311,7 @@ function POS() {
                           </button>
                         )
                       )}
-                      {canAddItemsToOrder(order) && (canManageBills || assignedWaiterMatches(order.waiter, user)) && (
+                      {canAddItemsToOrder(order) && (canManageBills || orderWaiterIs(order, user)) && (
                         <button
                           type="button"
                           onClick={() => startAddToOrder(order)}
@@ -3381,7 +3372,7 @@ function POS() {
                         </button>
                       )}
                       {isWaiter &&
-                        (assignedWaiterMatches(order.waiter, user) || assignedWaiterMatches(order.orderedByWaiter, user)) &&
+                        (orderOwnedBy(order, user)) &&
                         order.status !== "PENDING_CASHIER" &&
                         (order.receipt || canGenerateReceipt(order)) && (
                           <button
@@ -3538,7 +3529,7 @@ function POS() {
                     <span className="font-mono text-sm font-semibold">{formatETB(order.total)}</span>
                   </button>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    {canAddItemsToOrder(order) && (canManageBills || assignedWaiterMatches(order.waiter, user)) && (
+                    {canAddItemsToOrder(order) && (canManageBills || orderWaiterIs(order, user)) && (
                       <button
                         type="button"
                         onClick={() => startAddToOrder(order)}
@@ -3594,7 +3585,7 @@ function POS() {
                       </button>
                     )}
                     {isWaiter &&
-                      (assignedWaiterMatches(order.waiter, user) || assignedWaiterMatches(order.orderedByWaiter, user)) &&
+                      (orderOwnedBy(order, user)) &&
                       order.status !== "PENDING_CASHIER" &&
                       (order.receipt || canGenerateReceipt(order)) && (
                         <button
@@ -4028,7 +4019,7 @@ function POS() {
                     onClick={() =>
                       setDraftSelection((current) => (current ? { ...current, mode: "single" } : current))
                     }
-                    disabled={!spiritModeEnabled(draftSelection.item, "single")}
+                    disabled={!spiritModeEnabled(draftSelection.item, "single", area)}
                     className={`rounded-lg border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       draftSelection.mode === "single"
                         ? "border-primary bg-primary/10"
@@ -4037,8 +4028,8 @@ function POS() {
                   >
                     <div className="text-xs text-muted-foreground">{t("Single shot", "ነጠላ ሾት")}</div>
                     <div className="font-mono font-semibold">
-                      {draftSelection.item.singlePrice != null
-                        ? formatETB(draftSelection.item.singlePrice)
+                      {spiritModeEnabled(draftSelection.item, "single", area)
+                        ? formatETB(getSpiritPrice(draftSelection.item, "single", area))
                         : t("Not set", "አልተዘጋጀም")}
                     </div>
                   </button>
@@ -4047,7 +4038,7 @@ function POS() {
                     onClick={() =>
                       setDraftSelection((current) => (current ? { ...current, mode: "double" } : current))
                     }
-                    disabled={!spiritModeEnabled(draftSelection.item, "double")}
+                    disabled={!spiritModeEnabled(draftSelection.item, "double", area)}
                     className={`rounded-lg border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       draftSelection.mode === "double"
                         ? "border-primary bg-primary/10"
@@ -4056,8 +4047,8 @@ function POS() {
                   >
                     <div className="text-xs text-muted-foreground">{t("Double shot", "ድርብ ሾት")}</div>
                     <div className="font-mono font-semibold">
-                      {draftSelection.item.doublePrice != null
-                        ? formatETB(draftSelection.item.doublePrice)
+                      {spiritModeEnabled(draftSelection.item, "double", area)
+                        ? formatETB(getSpiritPrice(draftSelection.item, "double", area))
                         : t("Not set", "አልተዘጋጀም")}
                     </div>
                   </button>
@@ -4066,7 +4057,7 @@ function POS() {
                     onClick={() =>
                       setDraftSelection((current) => (current ? { ...current, mode: "half" } : current))
                     }
-                    disabled={!spiritModeEnabled(draftSelection.item, "half")}
+                    disabled={!spiritModeEnabled(draftSelection.item, "half", area)}
                     className={`rounded-lg border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       draftSelection.mode === "half"
                         ? "border-primary bg-primary/10"
@@ -4075,7 +4066,7 @@ function POS() {
                   >
                     <div className="text-xs text-muted-foreground">{t("Half bottle", "ግማሽ ጠርሙስ")}</div>
                     <div className="font-mono font-semibold">
-                      {formatETB(getSpiritPrice(draftSelection.item, "half"))}
+                      {formatETB(getSpiritPrice(draftSelection.item, "half", area))}
                     </div>
                   </button>
                   <button
@@ -4090,7 +4081,7 @@ function POS() {
                     }`}
                   >
                     <div className="text-xs text-muted-foreground">{t("Bottle price", "የጠርሙስ ዋጋ")}</div>
-                    <div className="font-mono font-semibold">{formatETB(draftSelection.item.price)}</div>
+                    <div className="font-mono font-semibold">{formatETB(getSpiritPrice(draftSelection.item, "bottle", area))}</div>
                   </button>
                 </div>
               ) : (
@@ -4175,7 +4166,7 @@ function POS() {
                 <button
                   type="button"
                   onClick={confirmDraftSelection}
-                  disabled={!spiritModeEnabled(draftSelection.item, draftSelection.mode)}
+                  disabled={!spiritModeEnabled(draftSelection.item, draftSelection.mode, area)}
                   className="ml-auto h-10 px-4 rounded-lg bg-ember text-ember-foreground text-sm font-semibold shadow-[var(--shadow-glow)] disabled:opacity-40"
                 >
                   {t("Add to order", "ወደ ትዕዛዝ አክል")}

@@ -305,6 +305,7 @@ function emptyItem(preferredLocation: StockLocation = "Store 1"): StockManagedIt
     purchasePrice: 0,
     sellingPrice: 0,
     vipSellingPrice: 0,
+    vvipSellingPrice: 0,
     reorderLevel: 0,
     currentStock: 0,
     preferredLocation,
@@ -2268,6 +2269,7 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
                 <th className="text-right px-4 py-3">{t("Purchase", "የግዢ ዋጋ")}</th>
                 <th className="text-right px-4 py-3">{t("Sell", "የሽያጭ ዋጋ")}</th>
                 <th className="text-right px-4 py-3">{t("VIP", "VIP")}</th>
+                <th className="text-right px-4 py-3">{t("VVIP", "VVIP")}</th>
                 <th className="text-right px-4 py-3">{t("Current", "አሁን ያለ")}</th>
                 <th className="text-right px-4 py-3">{t("Reorder", "የመደገፊያ ደረጃ")}</th>
                 {canManageStockMaster ? <th className="text-right px-4 py-3"></th> : null}
@@ -2302,6 +2304,7 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
                   </td>
                   <td className="px-4 py-3 text-right font-mono">{formatETB(item.sellingPrice)}</td>
                   <td className="px-4 py-3 text-right font-mono">{item.vipSellingPrice ? formatETB(item.vipSellingPrice) : "-"}</td>
+                  <td className="px-4 py-3 text-right font-mono">{item.vvipSellingPrice ? formatETB(item.vvipSellingPrice) : "-"}</td>
                   <td className="px-4 py-3 text-right font-mono">
                     {(() => {
                       const onHand = itemAvailableQuantity(item.id, scopedBalances);
@@ -2332,7 +2335,7 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
               ))}
               {filteredStockItems.length === 0 && (
                 <tr>
-                  <td colSpan={canManageStockMaster ? 10 : 9} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={canManageStockMaster ? 11 : 10} className="px-4 py-10 text-center text-muted-foreground">
                     {t("No stock items match your filters.", "ማጣሪያዎትን የሚያሟሉ የክምችት እቃዎች የሉም።")}
                   </td>
                 </tr>
@@ -5007,6 +5010,7 @@ function StockItemEditor({
         <Input label={t("Purchase price", "የግዢ ዋጋ")} type="number" value={String(form.purchasePrice)} onChange={(value) => setForm({ ...form, purchasePrice: Number(value) })} />
         <Input label={t("Selling price", "የሽያጭ ዋጋ")} type="number" value={String(form.sellingPrice)} onChange={(value) => setForm({ ...form, sellingPrice: Number(value) })} />
         <Input label={t("VIP selling price", "VIP የሽያጭ ዋጋ")} type="number" value={String(form.vipSellingPrice ?? 0)} onChange={(value) => setForm({ ...form, vipSellingPrice: Number(value) })} />
+        <Input label={t("VVIP selling price", "VVIP የሽያጭ ዋጋ")} type="number" value={String(form.vvipSellingPrice ?? 0)} onChange={(value) => setForm({ ...form, vvipSellingPrice: Number(value) })} />
         <Input label={t("Reorder level", "የመደገፊያ ደረጃ")} type="number" value={String(form.reorderLevel)} onChange={(value) => setForm({ ...form, reorderLevel: Number(value) })} />
         <Input label={t("Opening stock (read-only)", "መክፈቻ ክምችት (ለማንበብ ብቻ)")} type="number" value={String(form.currentStock)} onChange={() => undefined} />
         {(form.category === "Whisky" || isSpiritStock) && (

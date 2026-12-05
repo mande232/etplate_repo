@@ -25,6 +25,7 @@ type InventoryItemRow = {
   purchase_price: number | string | null;
   selling_price: number | string | null;
   vip_selling_price?: number | string | null;
+  vvip_selling_price?: number | string | null;
   standard_cost?: number | string | null;
   reorder_level: number | string | null;
   preferred_location: string;
@@ -164,6 +165,7 @@ function itemFromRow(row: InventoryItemRow): StockManagedItem {
     purchasePrice: numberFrom(row.purchase_price),
     sellingPrice: numberFrom(row.selling_price),
     vipSellingPrice: row.vip_selling_price == null ? undefined : numberFrom(row.vip_selling_price),
+    vvipSellingPrice: row.vvip_selling_price == null ? undefined : numberFrom(row.vvip_selling_price),
     standardCost: row.standard_cost == null ? undefined : numberFrom(row.standard_cost),
     reorderLevel: numberFrom(row.reorder_level),
     currentStock: numberFrom(row.opening_stock),
@@ -402,6 +404,7 @@ export async function upsertInventoryItem(item: StockManagedItem) {
     purchase_price: item.purchasePrice,
     selling_price: item.sellingPrice,
     vip_selling_price: item.vipSellingPrice ?? null,
+    vvip_selling_price: item.vvipSellingPrice ?? null,
     standard_cost: item.standardCost ?? null,
     reorder_level: item.reorderLevel,
     preferred_location: item.preferredLocation,

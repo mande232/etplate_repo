@@ -515,6 +515,7 @@ export interface StockManagedItem {
   purchasePrice: number;
   sellingPrice: number;
   vipSellingPrice?: number;
+  vvipSellingPrice?: number;
   standardCost?: number;
   reorderLevel: number;
   currentStock: number;
@@ -1982,7 +1983,7 @@ export function getLocationStockQuantity(
 
 export function validateStockItem(item: StockManagedItem): StockValidationResult {
   if (!item.name.trim()) return { ok: false, error: "Item name is required." };
-  if (item.purchasePrice < 0 || item.sellingPrice < 0 || (item.vipSellingPrice ?? 0) < 0) {
+  if (item.purchasePrice < 0 || item.sellingPrice < 0 || (item.vipSellingPrice ?? 0) < 0 || (item.vvipSellingPrice ?? 0) < 0) {
     return { ok: false, error: "Prices cannot be negative." };
   }
   if (item.currentStock < 0 || item.reorderLevel < 0) {

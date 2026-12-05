@@ -166,6 +166,12 @@ export interface MenuItem {
   doublePrice?: number;
   /** VIP Bar spirits: sell half a bottle (deducts 0.5 bottle from stock). */
   halfBottlePrice?: number;
+  /** VVIP seating price. For spirits this is the VVIP bottle price. */
+  vvipPrice?: number;
+  /** VVIP spirit pour prices; each falls back to the regular pour price. */
+  vvipSinglePrice?: number;
+  vvipDoublePrice?: number;
+  vvipHalfBottlePrice?: number;
   cost: number;
   station: string;
   emoji: string;
@@ -192,6 +198,8 @@ export interface Table {
   status: "Available" | "Occupied" | "Reserved" | "Bill" | "Cleaning";
   guests?: number;
   server?: string;
+  /** Profile id of the assigned waiter (server-settled). */
+  serverId?: string;
   openMin?: number;
   total?: number;
 }
@@ -214,7 +222,11 @@ export interface Order {
   tableNumber: string;
   orderedByWaiter: string;
   waiter: string;
+  /** Profile ids behind the staff names (server-settled); match on these, not names. */
+  waiterId?: string;
+  orderedByWaiterId?: string;
   enteredByCashier: string;
+  enteredByCashierId?: string;
   shiftLabel?: string;
   items: OrderLine[];
   stationTickets: StationTicket[];
@@ -231,11 +243,13 @@ export interface Order {
   receiptNumber?: string;
   receiptGeneratedAt?: string;
   receiptGeneratedBy?: string;
+  receiptGeneratedById?: string;
   lockedForEditing?: boolean;
   managerAuthorizedChangesBy?: string;
   managerAuthorizedChangesAt?: string;
   paymentReceivedAt?: string;
   closedByCashier?: string;
+  closedByCashierId?: string;
   cancelledAt?: string;
   cancelledBy?: string;
   voidRequestedBy?: string;
@@ -264,6 +278,7 @@ export interface Order {
   waiterTransfers?: WaiterTransferAudit[];
   /** Pending handoff awaiting cashier/manager approval. */
   waiterTransferRequestedTo?: string;
+  waiterTransferRequestedToId?: string;
   waiterTransferRequestedBy?: string;
   waiterTransferRequestedAt?: string;
   /** Waiter released the seat; bill stays open for later cashier payment. */
@@ -337,6 +352,8 @@ export interface SalesRecord {
   area: string;
   tableNumber: string;
   waiter: string;
+  /** Profile id of the waiter (server-settled); prefer it over the name. */
+  waiterId?: string;
   cashier: string;
   paymentMethod: PaymentMethod;
 }

@@ -1,6 +1,6 @@
 import { isFinalOrderStatus, type Order, type WaiterTransferAudit } from "./demo-data.ts";
 import { dateKey, dateKeyFromDateTime } from "./sales-analytics.ts";
-import { assignedWaiterMatches } from "./waiter-identity.ts";
+import { assignedWaiterMatches, orderWaiterIs, type StaffRef } from "./waiter-identity.ts";
 
 function openBillTimestamp(order: Order) {
   if (order.createdAtIso && order.createdAtIso.includes("T")) return order.createdAtIso;
@@ -18,14 +18,16 @@ function openBillTimestamp(order: Order) {
 
 export function openBillsOwnedByWaiter(
   orders: readonly Order[],
-  waiter: string,
+  /** A name, or a staff identity `{ id, name }` (matches by profile id when both have one). */
+  waiter: StaffRef,
   options?: { afterIso?: string },
 ) {
-  const name = waiter.trim();
-  if (!name) return [];
+  const name = (typeof waiter === "string" ? waiter : (waiter?.name ?? "")).trim();
+  const id = typeof waiter === "object" && waiter ? waiter.id : undefined;
+  if (!name && !id) return [];
   const cutoff = options?.afterIso ? Date.parse(options.afterIso) : Number.NaN;
   return orders.filter((order) => {
-    if (isFinalOrderStatus(order.status) || !assignedWaiterMatches(order.waiter, name)) return false;
+    if (isFinalOrderStatus(order.status) || !orderWaiterIs(order, waiter)) return false;
     if (!Number.isFinite(cutoff)) return true;
     const stamp = Date.parse(openBillTimestamp(order));
     if (Number.isFinite(stamp)) return stamp > cutoff;
@@ -33,7 +35,7 @@ export function openBillsOwnedByWaiter(
       dateKeyFromDateTime(order.createdAtIso) ??
       dateKeyFromDateTime(order.cashierAcceptedAt) ??
       dateKeyFromDateTime(order.requestedAt);
-    const cutoffDay = dateKeyFromDateTime(options.afterIso);
+    const cutoffDay = dateKeyFromDateTime(options?.afterIso);
     return Boolean(day && cutoffDay && day > cutoffDay);
   });
 }
@@ -70,6 +72,7 @@ function makeTransferAudit(
 function clearTransferRequest(order: Order): Order {
   const next = { ...order };
   delete next.waiterTransferRequestedTo;
+  delete next.waiterTransferRequestedToId;
   delete next.waiterTransferRequestedBy;
   delete next.waiterTransferRequestedAt;
   return next;

@@ -179,6 +179,10 @@ export function MenuItemModal({
     ? spiritYieldForItem({ baseUnit: linkedStock.baseUnit, conversions: linkedStock.conversions ?? [] })
     : null;
 
+  function optionalPrice(value: number | null | undefined) {
+    return value === undefined || value === null || Number.isNaN(value) ? undefined : Math.max(0, value);
+  }
+
   function submit() {
     if (!form.name_en.trim()) return;
     if (!form.category.trim()) return;
@@ -221,6 +225,10 @@ export function MenuItemModal({
             : nextSpirit
               ? undefined
               : form.halfBottlePrice,
+      vvipPrice: optionalPrice(form.vvipPrice),
+      vvipSinglePrice: nextSpirit ? optionalPrice(form.vvipSinglePrice) : undefined,
+      vvipDoublePrice: nextSpirit ? optionalPrice(form.vvipDoublePrice) : undefined,
+      vvipHalfBottlePrice: nextSpirit ? optionalPrice(form.vvipHalfBottlePrice) : undefined,
       cost: Math.max(0, form.cost),
       pricingMode: kgMode ? "kg" : "unit",
       unitLabel: kgMode ? "kg" : nextSpirit ? "Bottle" : (form.unitLabel?.trim() || undefined),
@@ -301,6 +309,9 @@ export function MenuItemModal({
                   stockDeductionRule: nextSpirit ? "direct" : current.stockDeductionRule,
                   unitLabel: nextSpirit ? "Bottle" : current.unitLabel,
                   vipPrice: nextSpirit ? undefined : current.vipPrice,
+                  vvipSinglePrice: nextSpirit ? current.vvipSinglePrice : undefined,
+                  vvipDoublePrice: nextSpirit ? current.vvipDoublePrice : undefined,
+                  vvipHalfBottlePrice: nextSpirit ? current.vvipHalfBottlePrice : undefined,
                 }));
               }}
               className="w-full mt-1 h-9 px-3 rounded-lg border border-border bg-card text-sm focus:outline-none"
@@ -421,6 +432,31 @@ export function MenuItemModal({
                   className="w-full mt-1 h-9 px-3 rounded-lg border border-border bg-card text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring/40"
                 />
               </div>
+              <div className="col-span-2 mt-1 text-xs font-medium text-muted-foreground">
+                {t("VVIP prices (blank = same as regular)", "VVIP ዋጋዎች (ባዶ = እንደ መደበኛ)")}
+              </div>
+              {(
+                [
+                  ["vvipPrice", t("VVIP bottle price (ETB)", "VVIP የጠርሙስ ዋጋ (ብር)"), form.price],
+                  ["vvipSinglePrice", t("VVIP single shot (ETB)", "VVIP ነጠላ ሾት (ብር)"), form.singlePrice],
+                  ["vvipDoublePrice", t("VVIP double shot (ETB)", "VVIP ድርብ ሾት (ብር)"), form.doublePrice],
+                  ["vvipHalfBottlePrice", t("VVIP half bottle (ETB)", "VVIP ግማሽ ጠርሙስ (ብር)"), form.halfBottlePrice],
+                ] as const
+              ).map(([field, label, regular]) => (
+                <div key={field}>
+                  <label className="text-xs text-muted-foreground">{label}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={form[field] ?? ""}
+                    placeholder={regular != null && regular > 0 ? String(regular) : t("Same as regular", "እንደ መደበኛ")}
+                    onChange={(event) =>
+                      setForm({ ...form, [field]: event.target.value === "" ? undefined : Number(event.target.value) })
+                    }
+                    className="w-full mt-1 h-9 px-3 rounded-lg border border-border bg-card text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  />
+                </div>
+              ))}
               {yieldHint ? (
                 <div className="col-span-2 text-xs text-muted-foreground rounded-lg border border-border bg-surface-2/50 px-3 py-2">
                   {t(
@@ -435,17 +471,30 @@ export function MenuItemModal({
               )}
             </>
           ) : (
-            <div>
-              <label className="text-xs text-muted-foreground">{t("VIP Price (ETB)", "VIP ዋጋ (ብር)")}</label>
-              <input
-                type="number"
-                min={0}
-                value={form.vipPrice ?? ""}
-                placeholder={t("Same as regular", "እንደ መደበኛ")}
-                onChange={(event) => setForm({ ...form, vipPrice: event.target.value === "" ? undefined : Number(event.target.value) })}
-                className="w-full mt-1 h-9 px-3 rounded-lg border border-border bg-card text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring/40"
-              />
-            </div>
+            <>
+              <div>
+                <label className="text-xs text-muted-foreground">{t("VIP Price (ETB)", "VIP ዋጋ (ብር)")}</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.vipPrice ?? ""}
+                  placeholder={t("Same as regular", "እንደ መደበኛ")}
+                  onChange={(event) => setForm({ ...form, vipPrice: event.target.value === "" ? undefined : Number(event.target.value) })}
+                  className="w-full mt-1 h-9 px-3 rounded-lg border border-border bg-card text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring/40"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">{t("VVIP Price (ETB)", "VVIP ዋጋ (ብር)")}</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.vvipPrice ?? ""}
+                  placeholder={form.vipPrice != null ? t("Same as VIP", "እንደ VIP") : t("Same as regular", "እንደ መደበኛ")}
+                  onChange={(event) => setForm({ ...form, vvipPrice: event.target.value === "" ? undefined : Number(event.target.value) })}
+                  className="w-full mt-1 h-9 px-3 rounded-lg border border-border bg-card text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring/40"
+                />
+              </div>
+            </>
           )}
           {(!butcherMode || form.pricingMode === "unit") && !spiritMode && (
             <div>

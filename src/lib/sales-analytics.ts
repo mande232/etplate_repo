@@ -491,12 +491,13 @@ export function inferSpiritPourUnitLabel(
   if (!isSpirit) return label;
   if (label && label.toLowerCase() !== "bottle") return label;
   const price = line.unitPrice ?? menuItem?.price ?? 0;
-  if (menuItem?.doublePrice != null && Math.abs(price - menuItem.doublePrice) < 0.01) return "Double Shot";
-  if (menuItem?.singlePrice != null && Math.abs(price - menuItem.singlePrice) < 0.01) return "Single Shot";
+  const matches = (value: number | null | undefined) => value != null && Math.abs(price - value) < 0.01;
+  if (matches(menuItem?.doublePrice) || matches(menuItem?.vvipDoublePrice)) return "Double Shot";
+  if (matches(menuItem?.singlePrice) || matches(menuItem?.vvipSinglePrice)) return "Single Shot";
   const halfPrice =
     menuItem?.halfBottlePrice ??
     (menuItem?.price != null && menuItem.price > 0 ? Math.round((menuItem.price / 2) * 100) / 100 : null);
-  if (halfPrice != null && Math.abs(price - halfPrice) < 0.01) return "Half Bottle";
+  if (matches(halfPrice) || matches(menuItem?.vvipHalfBottlePrice)) return "Half Bottle";
   return label ?? menuItem?.unitLabel ?? "Bottle";
 }
 
@@ -577,6 +578,7 @@ export function buildSalesRecordsFromOrder(
       area: order.area,
       tableNumber: order.tableNumber,
       waiter: order.waiter,
+      ...(order.waiterId ? { waiterId: order.waiterId } : {}),
       cashier: payment.receivedByCashier,
       paymentMethod: payment.method,
     };

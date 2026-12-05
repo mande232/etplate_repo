@@ -89,6 +89,7 @@ import {
   syncBackendMenuItems,
   upsertBackendMenuItem,
   syncBackendOrders,
+  applyOrderStaffIds,
   syncBackendPayments,
   syncBackendPurchaseOrders,
   syncBackendRestaurantProfile,
@@ -108,7 +109,17 @@ import { connectOrdersSocket, emitOrdersSocketEvent, subscribeOrdersSocket } fro
 import { mergeOrder3, newOrderLineId, sameValue, takeRemoteOrder } from "./order-merge";
 import { pruneDeletedOrders } from "./order-snapshot.ts";
 import { showError } from "./toast";
-import { assignedWaiterMatches, waiterCannotUseTableReason } from "./waiter-identity";
+import {
+  assignedWaiterMatches,
+  reconcileOrderStaffIds,
+  reconcileTableStaffIds,
+  waiterCannotUseTableReason,
+  type StaffAccount,
+  type StaffIdentity,
+  orderOwnedBy,
+  tableAssignedTo,
+} from "./waiter-identity";
+import { useAuth } from "./auth-context";
 import {
   isManualDeliveryStation,
   isOrderCompleted,
@@ -1666,6 +1677,17 @@ function normalizeStationOrders(
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
+  // Staff accounts + signed-in user: used to keep the profile id beside each staff
+  // name on orders and tables in step when a screen changes the name.
+  const { user: authUser, users: authUsers } = useAuth();
+  const staffRef = useRef<{ accounts: StaffAccount[]; actor: StaffIdentity | null }>({
+    accounts: [],
+    actor: null,
+  });
+  staffRef.current = {
+    accounts: authUsers.map((row) => ({ id: row.id, name: row.name, email: row.email })),
+    actor: authUser ? { id: authUser.id, name: authUser.name, email: authUser.email } : null,
+  };
   const [menuStations, setMenuStations] = useState<ProductionStation[]>(() =>
     loadProductionStations(),
   );
@@ -2014,6 +2036,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 const orderNo = numbered.get(order.id);
                 return orderNo ? { ...order, orderNo, version: outcome.versions[order.id] } : order;
               }),
+            );
+          }
+
+          // Staff ids the server settled (it decides who each name is).
+          const settledIds = Object.entries(outcome.staffIds);
+          if (settledIds.length > 0) {
+            for (const [id, ids] of settledIds) {
+              const base = orderBaseRef.current.get(id);
+              if (base) orderBaseRef.current.set(id, applyOrderStaffIds(base, ids));
+            }
+            setOrdersFromServer((prev) =>
+              prev.map((order) => applyOrderStaffIds(order, outcome.staffIds[order.id])),
+            );
+          }
+
+          // Refused (not this user's bill, or unknown staff): drop the edit, keep the server copy.
+          if (outcome.forbidden.length > 0) {
+            const refused = new Map(outcome.forbidden.map((row) => [row.id, row.order] as const));
+            for (const [id, order] of refused) {
+              clearPendingOrderWrite(id);
+              if (order) orderBaseRef.current.set(id, order);
+              else orderBaseRef.current.delete(id);
+            }
+            setOrdersFromServer((prev) =>
+              prev.flatMap((order) => {
+                if (!refused.has(order.id)) return [order];
+                const server = refused.get(order.id);
+                return server ? [server] : [];
+              }),
+            );
+            showError(
+              outcome.forbidden.length === 1
+                ? "This bill belongs to another waiter. Your change was not saved."
+                : `${outcome.forbidden.length} bills belong to other waiters. Your changes were not saved.`,
             );
           }
 
@@ -2897,7 +2953,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   function setOrders(update: Order[] | ((prev: Order[]) => Order[])) {
     setOrderState((prev) => {
-      const next = typeof update === "function" ? update(prev) : update;
+      const proposed = typeof update === "function" ? update(prev) : update;
+      const prevById = new Map(prev.map((order) => [order.id, order] as const));
+      const { accounts, actor } = staffRef.current;
+      const next = proposed.map((order) => {
+        const before = prevById.get(order.id);
+        return before === order ? order : reconcileOrderStaffIds(order, before, accounts, actor);
+      });
       latestStateRef.current = { ...latestStateRef.current, orders: next };
       saveStoredOrders(next);
       const changed = next.filter((order) => prev.find((row) => row.id === order.id) !== order);
@@ -2923,7 +2985,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   function setTables(update: Table[] | ((prev: Table[]) => Table[])) {
     setTableState((prev) => {
-      const next = typeof update === "function" ? update(prev) : update;
+      const proposed = typeof update === "function" ? update(prev) : update;
+      const prevById = new Map(prev.map((table) => [table.id, table] as const));
+      const { accounts, actor } = staffRef.current;
+      const next = proposed.map((table) => {
+        const before = prevById.get(table.id);
+        return before === table ? table : reconcileTableStaffIds(table, before, accounts, actor);
+      });
       latestStateRef.current = { ...latestStateRef.current, tables: next };
       saveStoredTables(next);
       const changed = next.filter((table) => {
@@ -2931,6 +2999,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return (
           !before ||
           before.server !== table.server ||
+          before.serverId !== table.serverId ||
           before.status !== table.status ||
           before.label !== table.label ||
           before.area !== table.area ||
@@ -4109,8 +4178,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ) ?? null;
     if (
       occupyingOrder &&
-      (assignedWaiterMatches(occupyingOrder.waiter, input.waiter) ||
-        assignedWaiterMatches(occupyingOrder.orderedByWaiter, input.waiter))
+      (orderOwnedBy(occupyingOrder, input.waiter))
     ) {
       if (canAddItemsToOrder(occupyingOrder)) {
         const added = addItemsToOpenOrder(occupyingOrder.id, {
@@ -5996,7 +6064,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (clearOthers && assignedName) {
       for (const table of currentTables) {
         if (selected.has(table.id)) continue;
-        if (!assignedWaiterMatches(table.server, assignedName)) continue;
+        if (!tableAssignedTo(table, assignedName)) continue;
         if (tableHasOpenOrder(table)) {
           return {
             ok: false,
@@ -6010,7 +6078,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (selected.has(table.id)) {
         return { ...table, server: assignedName };
       }
-      if (clearOthers && assignedName && assignedWaiterMatches(table.server, assignedName)) {
+      if (clearOthers && assignedName && tableAssignedTo(table, assignedName)) {
         return { ...table, server: undefined };
       }
       return table;
