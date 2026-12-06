@@ -1,17 +1,26 @@
 import { isFinalOrderStatus, type Order, type WaiterTransferAudit } from "./demo-data.ts";
-import { dateKey, dateKeyFromDateTime } from "./sales-analytics.ts";
+import { dateKeyFromDateTime } from "./sales-analytics.ts";
 import { assignedWaiterMatches, orderWaiterIs, type StaffRef } from "./waiter-identity.ts";
 
+/** A full date-time (ISO "T" or Postgres "2026-12-06 07:24:31+00"), not a bare clock. */
+function isFullTimestamp(value: string | undefined): value is string {
+  return Boolean(value && /^\d{4}-\d{2}-\d{2}[T ]\d/.test(value) && Number.isFinite(Date.parse(value)));
+}
+
 function openBillTimestamp(order: Order) {
-  if (order.createdAtIso && order.createdAtIso.includes("T")) return order.createdAtIso;
-  if (order.cashierAcceptedAt && order.cashierAcceptedAt.includes("T")) return order.cashierAcceptedAt;
-  if (order.requestedAt && order.requestedAt.includes("T")) return order.requestedAt;
-  const clock = order.sentAt ?? "";
-  if (/^\d{1,2}:\d{2}/.test(clock)) {
-    const parts = clock.split(":");
-    const hh = String(Number(parts[0])).padStart(2, "0");
-    const mm = String(Number(parts[1])).padStart(2, "0");
-    return `${dateKey()}T${hh}:${mm}:00.000Z`;
+  if (isFullTimestamp(order.createdAtIso)) return order.createdAtIso;
+  if (isFullTimestamp(order.cashierAcceptedAt)) return order.cashierAcceptedAt;
+  if (isFullTimestamp(order.requestedAt)) return order.requestedAt;
+  // Bare clock ("10:25 AM", "22:05"): today's local time.
+  const clock = (order.sentAt ?? "").trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?/);
+  if (clock) {
+    let hours = Number(clock[1]);
+    const meridiem = clock[3]?.toUpperCase();
+    if (meridiem === "PM" && hours < 12) hours += 12;
+    if (meridiem === "AM" && hours === 12) hours = 0;
+    const at = new Date();
+    at.setHours(hours, Number(clock[2]), 0, 0);
+    return at.toISOString();
   }
   return order.createdAtIso || order.cashierAcceptedAt || order.requestedAt || order.sentAt || "";
 }

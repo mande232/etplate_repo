@@ -325,7 +325,37 @@ export function WaiterDashboard() {
     );
   }, [store.orders, store.salesRecords, store.storedReceipts, user, waiterDay, sessionAfter]);
 
+  // Orders after this waiter's own close (sessionAfter is the close time then).
+  const afterCloseActivity = useMemo(
+    () => Boolean(closedToday && user && waiterDayOrders(store.orders, user, today, sessionAfter).length > 0),
+    [closedToday, store.orders, user, today, sessionAfter],
+  );
+  // Once the waiter keeps working after closing, the sheet is live again: the whole
+  // day since the branch cash-up, before and after the personal close.
+  const sheetFrozen = closedToday && !afterCloseActivity;
+
+  const fullDaySummary = useMemo(() => {
+    if (!user || !waiterDay || !afterCloseActivity) return null;
+    return {
+      ...summarizeWaiterDay(store.orders, store.salesRecords, user, today, branchPeriodStart ?? undefined),
+      date: waiterDay.date,
+      collectedSales: waiterDay.collectedSales,
+      collectedReceipts: waiterDay.collectedReceipts,
+      itemsSold: waiterDay.itemsSold,
+    };
+  }, [afterCloseActivity, store.orders, store.salesRecords, user, today, branchPeriodStart, waiterDay]);
+
   const displaySheet = useMemo(() => {
+    if (afterCloseActivity && user && waiterDay) {
+      return buildWaiterClosingSheet(
+        store.orders,
+        user,
+        waiterDay.date,
+        branchPeriodStart ?? undefined,
+        store.salesRecords,
+        store.storedReceipts,
+      );
+    }
     if (closedToday && todayClosing?.sheet) return todayClosing.sheet;
     if (closedToday && user && waiterDay) {
       // Closed-day view: full day snapshot (not the post-close empty session).
@@ -340,6 +370,8 @@ export function WaiterDashboard() {
     }
     return liveSheet;
   }, [
+    afterCloseActivity,
+    branchPeriodStart,
     closedToday,
     todayClosing,
     liveSheet,
@@ -362,6 +394,7 @@ export function WaiterDashboard() {
 
   const modalSummary: WaiterDaySummary | null = useMemo(() => {
     if (!waiterDay) return null;
+    if (fullDaySummary) return fullDaySummary;
     if (closedToday && todayClosing) {
       return {
         waiter: todayClosing.waiter,
@@ -377,7 +410,7 @@ export function WaiterDashboard() {
       };
     }
     return waiterDay;
-  }, [closedToday, todayClosing, waiterDay]);
+  }, [closedToday, todayClosing, waiterDay, fullDaySummary]);
 
   const otherWaiters = useMemo(() => {
     if (!user) return [];
@@ -953,7 +986,7 @@ export function WaiterDashboard() {
               store.storedReceipts,
             )
           }
-          frozen={closedToday}
+          frozen={sheetFrozen}
           hideMoney={hideMoney}
           onClose={() => setClosingBillOpen(false)}
         />

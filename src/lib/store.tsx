@@ -126,6 +126,7 @@ import {
   hasLiveBillBlockingSeat,
   mergeOrderPreferringSettlement,
   orderLinesRevision,
+  orderLinesTotal,
   orderSettlementRank,
   orderBusinessDayKey,
   orderLineWeight,
@@ -1275,7 +1276,11 @@ function saveCustomTableAreas(areas: readonly string[]) {
 }
 
 function loadStoredOrders(fallback: Order[] = []) {
-  return readStoredRows<Order>(ORDERS_STORAGE_KEY, fallback);
+  // Heal totals cached on this device before the line-total fix.
+  return readStoredRows<Order>(ORDERS_STORAGE_KEY, fallback).map((order) => {
+    const total = orderLinesTotal(order.items);
+    return total == null || total === order.total ? order : { ...order, total };
+  });
 }
 
 const LOCAL_ORDERS_CACHE_MAX = 180;

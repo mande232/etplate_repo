@@ -101,6 +101,20 @@ test("waiter open bills reset after cashier cash-up", () => {
   assert.equal(summary.openBillValue, 80);
 });
 
+test("open bills keep server timestamps (\"2026-12-06 07:24:31+00\", clock \"10:25 AM\") after a cash-up", () => {
+  // The API sends Postgres-style created_at (space, "+00") and a 12-hour clock in sentAt.
+  const bill = openBill({
+    id: "pg-bill",
+    createdAtIso: "2026-12-06 07:24:31.541306+00",
+    sentAt: "10:25 AM",
+  });
+  assert.equal(waiterDayOpenBills([bill], "Abebe", "2026-12-06", "2026-12-06T04:54:23.857Z").length, 1);
+  assert.equal(waiterDayOpenBills([bill], "Abebe", "2026-12-06", "2026-12-06T08:00:00.000Z").length, 0);
+  // Only a 12-hour clock: still a valid time, so a morning cash-up does not hide it.
+  const clockOnly = openBill({ id: "clock-bill", createdAtIso: undefined, sentAt: "11:59 PM" });
+  assert.equal(openBillsOwnedByWaiter([clockOnly], "Abebe", { afterIso: new Date(new Date().setHours(1, 0, 0, 0)).toISOString() }).length, 1);
+});
+
 for (const cutoff of [undefined, "2026-12-01T12:00:00.000Z"]) {
   test(`waiter dashboard excludes yesterday's bills with ${cutoff ? "an old" : "no"} cash-up`, () => {
     const orders = [

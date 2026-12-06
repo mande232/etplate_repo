@@ -618,7 +618,7 @@ function orderToRow(order: Order) {
     status: order.status,
     payment_status: order.paymentStatus,
     opened_min: order.openedMin,
-    total: order.total,
+    total: orderLinesTotal(order.items) ?? order.total,
     receipt: order.receipt ?? null,
     receipt_number: nullable(order.receiptNumber),
     receipt_generated_at: nullable(order.receiptGeneratedAt),
