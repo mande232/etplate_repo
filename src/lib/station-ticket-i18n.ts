@@ -13,7 +13,8 @@ type BonoLabelKey =
   | "doNotPrepare"
   | "customerCancelled"
   | "bono"
-  | "reprint";
+  | "reprint"
+  | "total";
 
 const LABELS: Record<BonoLang, Record<BonoLabelKey, string>> = {
   en: {
@@ -29,6 +30,7 @@ const LABELS: Record<BonoLang, Record<BonoLabelKey, string>> = {
     customerCancelled: "CUSTOMER CANCELLED",
     bono: "BONO",
     reprint: "REPRINT",
+    total: "TOTAL",
   },
   am: {
     kitchen: "ኩሽና",
@@ -43,6 +45,7 @@ const LABELS: Record<BonoLang, Record<BonoLabelKey, string>> = {
     customerCancelled: "ደንበኛ ሰርዟል",
     bono: "ቦኖ",
     reprint: "እንደገና ህትመት",
+    total: "ድምር",
   },
 };
 

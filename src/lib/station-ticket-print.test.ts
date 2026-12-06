@@ -3,6 +3,7 @@ import test from "node:test";
 import type { Order, OrderLine, StationTicket } from "./demo-data.ts";
 import {
   bonoTicketsToPrint,
+  buildStationBonoHtml,
   buildStationBonoText,
   filterPreferencesForStation,
 } from "./station-ticket-print.ts";
@@ -404,4 +405,37 @@ test("bonoTicketsToPrint keeps add-on items-only payloads without expanding prio
   assert.deepEqual(jobs.map((job) => job.station), ["Main Bar"]);
   assert.equal(jobs[0]?.items.length, 1);
   assert.equal(jobs[0]?.items[0]?.name, "St. George");
+});
+
+test("buildStationBonoText prints prices and a total for VIP and VVIP tables", () => {
+  const whisky = line({ name: "Black Label", qty: 2, unitLabel: "Single", station: "VIP Bar", unitPrice: 450 });
+  const water = line({ name: "Water", qty: 1, station: "VIP Bar", unitPrice: 60 });
+  for (const area of ["VIP", "VVIP"] as const) {
+    const text = buildStationBonoText(
+      order({ area, items: [whisky, water], stationTickets: [] }),
+      "VIP Bar",
+      [whisky, water],
+      { lang: "en", calendar: "gregorian" },
+    );
+    assert.match(text, /2 x 450\.00\s+900\.00/);
+    assert.match(text, /\n\s+60\.00\n/);
+    assert.doesNotMatch(text, /@/);
+    assert.match(text, /TOTAL\s+960\.00/);
+  }
+});
+
+test("buildStationBonoText and HTML leave prices off for regular seating", () => {
+  const tibs = line({ name: "Tibs", qty: 1, station: "Kitchen", unitPrice: 350 });
+  const regular = order({ area: "Main Hall", items: [tibs], stationTickets: [] });
+  const text = buildStationBonoText(regular, "Kitchen", [tibs], { lang: "en", calendar: "gregorian" });
+  assert.doesNotMatch(text, /350|TOTAL/);
+  const html = buildStationBonoHtml(regular, "Kitchen", [tibs], { lang: "en", calendar: "gregorian" });
+  assert.doesNotMatch(html, /class="price"|class="total"/);
+  const vipHtml = buildStationBonoHtml(
+    order({ area: "VIP", items: [tibs], stationTickets: [] }),
+    "Kitchen",
+    [tibs],
+    { lang: "en", calendar: "gregorian" },
+  );
+  assert.match(vipHtml, /class="total"><span>TOTAL<\/span><span>350\.00/);
 });

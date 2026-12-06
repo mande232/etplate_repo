@@ -10,6 +10,7 @@ import {
   translateBonoUnit,
   type BonoLang,
 } from "./station-ticket-i18n.ts";
+import { seatingTier } from "./seating-price.ts";
 import { loadSystemSettings } from "./system-settings.ts";
 import { showError, showSuccess } from "./toast.ts";
 
@@ -193,6 +194,36 @@ function weightLabel(item: OrderLine, lang: BonoLang = "en") {
   return `${qty} ${translateBonoUnit(unit, lang)}`;
 }
 
+/** Prices print on the bono only for VIP and VVIP seating; other areas get the plain kitchen slip. */
+export function bonoShowsPrices(order: Pick<Order, "area">) {
+  return seatingTier(order.area) !== "regular";
+}
+
+function formatBonoMoney(value: number) {
+  return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function lineAmount(item: OrderLine) {
+  return Math.round((item.unitPrice ?? 0) * (item.qty || 0) * 100) / 100;
+}
+
+function bonoTotal(items: readonly OrderLine[]) {
+  return Math.round(items.reduce((sum, item) => sum + lineAmount(item), 0) * 100) / 100;
+}
+
+/** "2 x 450.00" when more than one (blank for a single unit); empty for weighed items. */
+function unitPriceLabel(item: OrderLine) {
+  if (isWeightUnit(item.unitLabel) || item.qty === 1) return "";
+  const qty = Number.isInteger(item.qty) ? String(item.qty) : item.qty.toLocaleString(undefined, { maximumFractionDigits: 3 });
+  return `${qty} x ${formatBonoMoney(item.unitPrice ?? 0)}`;
+}
+
+/** Unit-price breakdown on the left (when useful), line amount on the right edge. */
+function linePriceRow(item: OrderLine) {
+  const left = unitPriceLabel(item);
+  return metaRow(left ? `   ${left}` : "", formatBonoMoney(lineAmount(item)));
+}
+
 export function linePreferencesForPrint(
   item: OrderLine,
   station: string,
@@ -329,6 +360,7 @@ export function buildStationBonoText(
   const title = headerTitle(station, kind, lang);
   const dateLabel = bonoDateLabel(printedAt, options, lang);
   const waiter = (order.waiter || order.orderedByWaiter || "").trim();
+  const showPrices = bonoShowsPrices(order) && items.length > 0;
   const lines = [
     RULE,
     centerOnRule(title),
@@ -347,12 +379,18 @@ export function buildStationBonoText(
       lines.push(`${index + 1}. ${itemCountLabel(item, lang)} ${itemName(item, lang, options.menuItems)}`);
       const weight = weightLabel(item, lang);
       if (weight) lines.push(`   ${weight}`);
+      if (showPrices) lines.push(linePriceRow(item));
       for (const pref of linePreferencesForPrint(item, station, options)) {
         lines.push(`   ${PREFERENCE_BULLET} ${pref}`);
       }
       lines.push("");
     });
     if (lines[lines.length - 1] === "") lines.pop();
+  }
+
+  if (showPrices) {
+    lines.push(RULE);
+    lines.push(metaRow(bonoLabel("total", lang), formatBonoMoney(bonoTotal(items))));
   }
 
   if (kind === "void") {
@@ -380,6 +418,7 @@ export function buildStationBonoHtml(
   const printedAt = options.printedAt ?? new Date();
   const title = headerTitle(station, kind, lang);
   const dateLabel = bonoDateLabel(printedAt, options, lang);
+  const showPrices = bonoShowsPrices(order) && items.length > 0;
   const itemBlocks = items
     .map((item, index) => {
       const prefs = linePreferencesForPrint(item, station, options)
@@ -392,6 +431,11 @@ export function buildStationBonoHtml(
       return `<div class="item">
         <div class="name">${index + 1}. ${escapeHtml(itemCountLabel(item, lang))} ${escapeHtml(itemName(item, lang, options.menuItems))}</div>
         ${weight ? `<div class="weight">${escapeHtml(weight)}</div>` : ""}
+        ${
+          showPrices
+            ? `<div class="price"><span>${escapeHtml(unitPriceLabel(item))}</span><span>${escapeHtml(formatBonoMoney(lineAmount(item)))}</span></div>`
+            : ""
+        }
         ${prefs}
       </div>`;
     })
@@ -423,6 +467,11 @@ export function buildStationBonoHtml(
     ${waiterRow}
     ${copyRow}
     <div class="items">${itemBlocks || `<div class="empty">${escapeHtml(bonoLabel("noItems", lang))}</div>`}</div>
+    ${
+      showPrices
+        ? `<div class="rule"></div><div class="total"><span>${escapeHtml(bonoLabel("total", lang))}</span><span>${escapeHtml(formatBonoMoney(bonoTotal(items)))}</span></div>`
+        : ""
+    }
     ${extra}
     <div class="rule"></div>
   </section>`;
