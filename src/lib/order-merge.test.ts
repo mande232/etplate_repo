@@ -65,7 +65,25 @@ test("a discount and an added line on different devices both survive", () => {
   const merged = mergeOrder3(base, cashier, waiter);
   assert.equal(merged.items.length, 2);
   assert.equal(merged.managerAuthorizedChangesBy, "Sara");
-  assert.equal(merged.total, 1000);
+  // Discounts live on the receipt; the order total is always the sum of its lines.
+  assert.equal(merged.total, 1100);
+});
+
+test("an echo of this device's own added line is not counted twice", () => {
+  // Waiter added 1 water (80) to a 1-water order; the server already has it.
+  const water = (id: string) => line(id, { name: "1 Liter Water", unitPrice: 80 });
+  const base = order({ items: [water("w1")], total: 80 });
+  const local = order({ items: [water("w1"), water("w2")], total: 160 });
+  const remote = order({ version: 2, items: [water("w1"), water("w2")], total: 160 });
+  assert.equal(mergeOrder3(base, local, remote).total, 160);
+});
+
+test("a drifted stored total is corrected from the lines", () => {
+  const water = (id: string) => line(id, { unitPrice: 80 });
+  const base = order({ items: [water("w1")], total: 80 });
+  const local = order({ items: [water("w1"), water("w2")], total: 160 });
+  const remote = order({ version: 2, items: [water("w1")], total: 480 });
+  assert.equal(mergeOrder3(base, local, remote).total, 160);
 });
 
 test("a kitchen status update and a waiter's new line merge per line", () => {

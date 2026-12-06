@@ -16,13 +16,13 @@
  * - Lines are matched by `lineId` (older lines without one by item + time added).
  *   Lines added on either side are kept; lines removed on either side are removed.
  * - Station tickets are matched by id, and their lines merge the same way.
- * - `total`: when both sides changed it, both changes are applied.
+ * - `total`: recomputed from the merged lines (never added up from deltas).
  * - Status / payment status: when both changed, the more settled side wins, so a
  *   stale copy can never reopen a paid bill.
  * - Any other field both sides changed: the local edit wins (it is the newest intent).
  */
 import type { Order, OrderLine, StationTicket } from "./demo-data.ts";
-import { mergeOrderPreferringSettlement, orderSettlementRank } from "./orders-ops.ts";
+import { mergeOrderPreferringSettlement, orderLinesTotal, orderSettlementRank } from "./orders-ops.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -182,7 +182,7 @@ export function mergeOrder3(base: Order | undefined, local: Order, remote: Order
     statusSource = orderSettlementRank(local) > orderSettlementRank(remote) ? local : remote;
   }
 
-  return {
+  const result: Order = {
     ...merged,
     id: remote.id,
     // The server owns order numbers.
@@ -195,8 +195,15 @@ export function mergeOrder3(base: Order | undefined, local: Order, remote: Order
       local.stationTickets ?? [],
       remote.stationTickets ?? [],
     ),
-    total: mergeTotal(Number(base.total || 0), Number(local.total || 0), Number(remote.total || 0)),
     version: remote.version,
+  };
+  // The total always follows the merged lines. Adding up deltas double-counted
+  // a change both copies already had (e.g. an echo of this device's own save).
+  return {
+    ...result,
+    total:
+      orderLinesTotal(result.items) ??
+      mergeTotal(Number(base.total || 0), Number(local.total || 0), Number(remote.total || 0)),
   };
 }
 

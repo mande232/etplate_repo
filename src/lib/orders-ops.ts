@@ -171,6 +171,20 @@ export function orderLinesRevision(order: Pick<Order, "linesUpdatedAt" | "return
  * Status/payment follow settlement rank, but items and tickets always keep the richer copy
  * so "create order then add items" cannot be rolled back by a stale create echo.
  */
+/**
+ * An order's total is always the sum of its lines. Returns null only when a
+ * line has no price (very old data), so callers can keep the stored total.
+ */
+export function orderLinesTotal(items: readonly Order["items"][number][] | undefined): number | null {
+  if (!items) return null;
+  let sum = 0;
+  for (const line of items) {
+    if (line.unitPrice == null || !Number.isFinite(Number(line.unitPrice))) return null;
+    sum += Number(line.unitPrice) * Number(line.qty || 0);
+  }
+  return Math.round(sum * 100) / 100;
+}
+
 export function mergeOrderPreferringSettlement(current: Order, incoming: Order): Order {
   const currentRank = orderSettlementRank(current);
   const incomingRank = orderSettlementRank(incoming);
@@ -197,10 +211,7 @@ export function mergeOrderPreferringSettlement(current: Order, incoming: Order):
     ...base,
     items: lineSource.items,
     stationTickets: lineSource.stationTickets,
-    total:
-      incomingReductionWins || currentReductionWins
-        ? lineSource.total
-        : Math.max(Number(current.total || 0), Number(incoming.total || 0), Number(lineSource.total || 0)),
+    total: orderLinesTotal(lineSource.items) ?? Number(lineSource.total || 0),
     createdAtIso: incoming.createdAtIso ?? current.createdAtIso,
     linesUpdatedAt: incomingRev >= currentRev ? incoming.linesUpdatedAt ?? current.linesUpdatedAt : current.linesUpdatedAt ?? incoming.linesUpdatedAt,
     returnRequestedBy: requestSource ? requestSource.returnRequestedBy : incoming.returnRequestedBy ?? current.returnRequestedBy,

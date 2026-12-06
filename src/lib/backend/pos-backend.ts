@@ -37,7 +37,7 @@ import {
   subscribeRealtimeStatus,
   type RealtimeStatus,
 } from "./realtime.ts";
-import { orderReportDayKey } from "../orders-ops";
+import { orderLinesTotal, orderReportDayKey } from "../orders-ops";
 import { paymentDateKey } from "../sales-analytics";
 
 type MenuItemRow = {
@@ -541,7 +541,8 @@ function orderFromRow(row: OrderRow): Order {
     status: row.status,
     paymentStatus: row.payment_status,
     openedMin: row.opened_min,
-    total: numberFrom(row.total),
+    // Heals orders saved with a drifted total: the lines are the source of truth.
+    total: orderLinesTotal(arrayFrom(row.items)) ?? numberFrom(row.total),
     receipt:
       row.receipt && typeof row.receipt === "object"
         ? (row.receipt as Order["receipt"])
