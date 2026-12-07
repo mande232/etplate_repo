@@ -21,9 +21,13 @@ export function isAuthSyncPaused() {
   return Date.now() < authSyncPausedUntil;
 }
 
-/** True for "not signed in / not allowed" failures (API 401/403). */
+/**
+ * True when the session itself is gone (API 401) — the only failure that should
+ * pause every module sync. A 403 means this role may not write one module; it
+ * must not stop the user's other modules from syncing.
+ */
 export function isAuthFailure(error: unknown) {
-  return isAuthError(error);
+  return isAuthError(error) && (error as { status?: number }).status === 401;
 }
 
 function logAuthOnce(message: string, error?: unknown) {

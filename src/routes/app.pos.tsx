@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-r
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Icons from "lucide-react";
 import { Card, PageHeader, Chip } from "@/components/ui-kit";
+import { DockableCard } from "@/components/dockable-card";
 import { RealtimeBadge } from "@/components/realtime-badge";
 import { PrintGatewayBadge } from "@/components/print-gateway-badge";
 import {
@@ -89,6 +90,7 @@ import {
   displayPaymentStatus,
   hasLiveBillBlockingSeat,
   isOpenBillInCurrentServicePeriod,
+  orderBusinessDayKey,
   paymentBadgeClass,
   returnQtyMapFromLines,
   statusBadgeClass,
@@ -141,7 +143,7 @@ type Line = {
   preferences?: string[];
   note?: string;
 };
-type OpenBillQuickFilter = "all" | "pay" | "receipt" | "pending" | "return";
+type OpenBillQuickFilter = "all" | "pay" | "receipt" | "pending" | "return" | "earlier";
 type OpenBillSort = "newest" | "table" | "amount" | "waiter";
 type DraftSelection = { item: MenuItem; qty: number; mode: SpiritMode };
 type PrepDraft = {
@@ -864,19 +866,32 @@ function POS() {
       ),
     [openBillPeriodStart, openBillTodayKey, store.orders],
   );
+  // Every unpaid bill stays visible: money still owed must never drop off the POS
+  // because of the date or a cash-up. Older ones are only flagged "Earlier".
   const openOrders = useMemo(
     () =>
       store.orders.filter(
         (order) =>
           !isFinalOrderStatus(order.status) &&
           order.paymentStatus !== "Paid" &&
-          !isStaffConsumptionStationOrder(order) &&
-          isOpenBillInCurrentServicePeriod(order, {
-            today: openBillTodayKey,
-            periodStart: openBillPeriodStart,
-          }),
+          !isStaffConsumptionStationOrder(order),
       ),
-    [openBillPeriodStart, openBillTodayKey, store.orders],
+    [store.orders],
+  );
+  const earlierOpenBillIds = useMemo(
+    () =>
+      new Set(
+        openOrders
+          .filter(
+            (order) =>
+              !isOpenBillInCurrentServicePeriod(order, {
+                today: openBillTodayKey,
+                periodStart: openBillPeriodStart,
+              }),
+          )
+          .map((order) => order.id),
+      ),
+    [openBillPeriodStart, openBillTodayKey, openOrders],
   );
   const liveSeatOrders = useMemo(
     () =>
@@ -895,17 +910,31 @@ function POS() {
           ),
     [canManageBills, openOrders, user],
   );
+  // The list resets daily like Orders and the dashboard: today's bills after the
+  // last cash-up by default; older unpaid bills wait under the "Earlier" filter.
+  const earlierVisibleOpenOrders = useMemo(
+    () => visibleOpenOrders.filter((order) => earlierOpenBillIds.has(order.id)),
+    [earlierOpenBillIds, visibleOpenOrders],
+  );
+  const openBillScopeOrders = useMemo(
+    () =>
+      openBillQuickFilter === "earlier"
+        ? earlierVisibleOpenOrders
+        : visibleOpenOrders.filter((order) => !earlierOpenBillIds.has(order.id)),
+    [earlierOpenBillIds, earlierVisibleOpenOrders, openBillQuickFilter, visibleOpenOrders],
+  );
   const openBillAreaOptions = useMemo(
-    () => ["All", ...uniqueNames(visibleOpenOrders.map((order) => order.area))],
-    [visibleOpenOrders],
+    () => ["All", ...uniqueNames(openBillScopeOrders.map((order) => order.area))],
+    [openBillScopeOrders],
   );
   const openBillWaiterOptions = useMemo(
-    () => ["All", ...uniqueNames(visibleOpenOrders.map((order) => order.waiter))],
-    [visibleOpenOrders],
+    () => ["All", ...uniqueNames(openBillScopeOrders.map((order) => order.waiter))],
+    [openBillScopeOrders],
   );
   const filteredOpenOrders = useMemo(() => {
     const needle = openBillSearch.trim().toLowerCase();
-    const filtered = visibleOpenOrders.filter((order) => {
+    // openBillScopeOrders already applies today vs. "Earlier".
+    const filtered = openBillScopeOrders.filter((order) => {
       if (openBillAreaFilter !== "All" && !namesMatch(order.area, openBillAreaFilter)) return false;
       if (openBillWaiterFilter !== "All" && !assignedWaiterMatches(order.waiter, openBillWaiterFilter)) {
         return false;
@@ -918,10 +947,10 @@ function POS() {
   }, [
     openBillAreaFilter,
     openBillQuickFilter,
+    openBillScopeOrders,
     openBillSearch,
     openBillSort,
     openBillWaiterFilter,
-    visibleOpenOrders,
   ]);
   const openBillFiltersActive =
     Boolean(openBillSearch.trim()) ||
@@ -942,13 +971,14 @@ function POS() {
     [area, cart, store.menuStations],
   );
   const occupiedInArea = useMemo(() => {
+    // Seats taken in this service period (earlier unpaid bills don't hold a seat).
     const seats = new Set<string>();
-    for (const order of openOrders) {
+    for (const order of liveSeatOrders) {
       if (!namesMatch(order.area, area)) continue;
       seats.add(`${order.area.trim().toLowerCase()}\0${order.tableNumber.trim().toLowerCase()}`);
     }
     return seats.size;
-  }, [area, openOrders]);
+  }, [area, liveSeatOrders]);
 
   useEffect(() => {
     if (openBillAreaFilter !== "All" && !openBillAreaOptions.includes(openBillAreaFilter)) {
@@ -2209,7 +2239,7 @@ function POS() {
         </button>
         <div className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/5 px-2 py-1 text-xs">
           <span className="text-muted-foreground">{t("Open", "ክፍት")}</span>
-          <span className="font-semibold">{visibleOpenOrders.length}</span>
+          <span className="font-semibold">{visibleOpenOrders.length - earlierVisibleOpenOrders.length}</span>
         </div>
         <div className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-orange-500/30 bg-orange-500/5 px-2 py-1 text-xs">
           <span className="text-muted-foreground">{t("Tables", "ጠረጴዛ")}</span>
@@ -3094,30 +3124,31 @@ function POS() {
               </Card>
             ) : null}
 
-            <Card>
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="font-display font-semibold">
-                  {canManageBills ? t("Open bills", "ክፍት ሂሳቦች") : t("My bills", "የእኔ ሂሳቦች")}
-                </h3>
-                <div className="flex items-center gap-1.5">
-                  <Chip tone="muted">
-                    {filteredOpenOrders.length === visibleOpenOrders.length
-                      ? visibleOpenOrders.length
-                      : `${filteredOpenOrders.length}/${visibleOpenOrders.length}`}
-                  </Chip>
-                  {canTransferBills ? (
-                    <button
-                      type="button"
-                      onClick={openBillTransfer}
-                      className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-semibold hover:bg-surface-2"
-                    >
-                      <Icons.ArrowRightLeft className="size-3.5" />
-                      {t("Transfer", "አስተላልፍ")}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
+            <DockableCard
+              id="pos-open-bills"
+              title={canManageBills ? t("Open bills", "ክፍት ሂሳቦች") : t("My bills", "የእኔ ሂሳቦች")}
+              badge={
+                <Chip tone="muted">
+                  {filteredOpenOrders.length === openBillScopeOrders.length
+                    ? openBillScopeOrders.length
+                    : `${filteredOpenOrders.length}/${openBillScopeOrders.length}`}
+                </Chip>
+              }
+              actions={
+                canTransferBills ? (
+                  <button
+                    type="button"
+                    onClick={openBillTransfer}
+                    className="mr-1 inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-semibold hover:bg-surface-2"
+                  >
+                    <Icons.ArrowRightLeft className="size-3.5" />
+                    {t("Transfer", "አስተላልፍ")}
+                  </button>
+                ) : null
+              }
+            >
+              {(billsMode) => (
+              <>
               <div className="mb-3 space-y-2">
                 <div className="relative">
                   <Icons.Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -3147,6 +3178,7 @@ function POS() {
                       ["receipt", t("Need receipt", "ደረሰኝ ያስፈልጋል")],
                       ["pending", t("Pending cashier", "ካሸር እየጠበቀ")],
                       ["return", t("Returns", "መልሶች")],
+                      ["earlier", `${t("Earlier", "ቀደም ያሉ")} (${earlierVisibleOpenOrders.length})`],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -3215,7 +3247,15 @@ function POS() {
                 </div>
               </div>
 
-              <div className="max-h-[min(42dvh,360px)] space-y-2 overflow-y-auto overscroll-contain pr-1">
+              <div
+                className={`space-y-2 overflow-y-auto overscroll-contain pr-1 ${
+                  billsMode === "docked"
+                    ? "max-h-[min(42dvh,360px)]"
+                    : billsMode === "maximized"
+                      ? "min-h-0 flex-1 xl:grid xl:grid-cols-2 xl:gap-2 xl:space-y-0 xl:content-start 2xl:grid-cols-3"
+                      : "min-h-0 flex-1"
+                }`}
+              >
               {filteredOpenOrders.map((order) => (
                 <div
                   key={order.id}
@@ -3239,6 +3279,17 @@ function POS() {
                         {order.area} · {order.tableNumber} · {order.waiter}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-1">
+                        {earlierOpenBillIds.has(order.id) ? (
+                          <span
+                            className="inline-flex rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200"
+                            title={t("Opened on an earlier day or before the last cash-up", "ከቀደመ ቀን ወይም ከመጨረሻው መዝጊያ በፊት የተከፈተ")}
+                          >
+                            {t("Earlier", "ቀደም ያለ")}
+                            {orderBusinessDayKey(order) && orderBusinessDayKey(order) !== openBillTodayKey
+                              ? ` · ${orderBusinessDayKey(order)}`
+                              : ""}
+                          </span>
+                        ) : null}
                         {order.tableClearedAt ? (
                           <span className="inline-flex rounded-full bg-gold/15 px-2 py-0.5 text-[11px] font-semibold text-foreground">
                             {t("Seat cleared · pay", "ጠረጴዛ ተፀድቷል · ክፈል")}
@@ -3377,13 +3428,26 @@ function POS() {
                   </div>
                 </div>
               ))}
-              {visibleOpenOrders.length === 0 ? (
+              {openBillScopeOrders.length === 0 ? (
                 <div className="py-6 text-center text-sm text-muted-foreground">
-                  {canManageBills ? t("No open bills.", "ክፍት ሂሳቦች የሉም።") : t("No active orders assigned to you.", "ለእርስዎ የተመደቡ ንቁ ትዕዛዞች የሉም።")}
+                  {openBillQuickFilter === "earlier"
+                    ? t("No earlier unpaid bills.", "ቀደም ያሉ ያልተከፈሉ ሂሳቦች የሉም።")
+                    : canManageBills
+                      ? t("No open bills today.", "ዛሬ ክፍት ሂሳቦች የሉም።")
+                      : t("No active orders assigned to you.", "ለእርስዎ የተመደቡ ንቁ ትዕዛዞች የሉም።")}
+                  {openBillQuickFilter !== "earlier" && earlierVisibleOpenOrders.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setOpenBillQuickFilter("earlier")}
+                      className="mt-2 block w-full text-xs font-semibold text-ember hover:underline"
+                    >
+                      {t("View earlier unpaid bills", "ቀደም ያሉ ያልተከፈሉ ሂሳቦችን ይመልከቱ")} ({earlierVisibleOpenOrders.length})
+                    </button>
+                  ) : null}
                 </div>
               ) : filteredOpenOrders.length === 0 ? (
                 <div className="py-6 text-center text-sm text-muted-foreground">
-                  <div>{t("No open bills for today.", "ለዛሬ ክፍት ሂሳቦች የሉም።")}</div>
+                  <div>{t("No bills match these filters.", "ከእነዚህ ማጣሪያዎች ጋር የሚዛመድ ሂሳብ የለም።")}</div>
                   {openBillFiltersActive ? (
                     <button
                       type="button"
@@ -3396,7 +3460,9 @@ function POS() {
                 </div>
               ) : null}
               </div>
-            </Card>
+              </>
+              )}
+            </DockableCard>
           </div>
 
           {/* Mobile open bills (desktop bills live in sticky column above) */}
@@ -3406,9 +3472,9 @@ function POS() {
                   {canManageBills ? t("Open bills", "ክፍት ሂሳቦች") : t("My order updates", "የትዕዛዜ ማሻሻያዎች")}
                 </h3>
                 <Chip tone="muted">
-                  {filteredOpenOrders.length === visibleOpenOrders.length
-                    ? visibleOpenOrders.length
-                    : `${filteredOpenOrders.length}/${visibleOpenOrders.length}`}
+                  {filteredOpenOrders.length === openBillScopeOrders.length
+                    ? openBillScopeOrders.length
+                    : `${filteredOpenOrders.length}/${openBillScopeOrders.length}`}
                 </Chip>
               </div>
 
@@ -3440,6 +3506,7 @@ function POS() {
                       ["receipt", t("Receipt", "ደረሰኝ")],
                       ["pending", t("Pending", "እየጠበቀ")],
                       ["return", t("Return", "መልስ")],
+                      ["earlier", `${t("Earlier", "ቀደም ያሉ")} (${earlierVisibleOpenOrders.length})`],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -3586,13 +3653,26 @@ function POS() {
                   </div>
                 </div>
               ))}
-              {visibleOpenOrders.length === 0 ? (
+              {openBillScopeOrders.length === 0 ? (
                 <div className="py-4 text-center text-sm text-muted-foreground">
-                  {canManageBills ? t("No open bills.", "ክፍት ሂሳቦች የሉም።") : t("No active orders.", "ንቁ ትዕዛዞች የሉም።")}
+                  {openBillQuickFilter === "earlier"
+                    ? t("No earlier unpaid bills.", "ቀደም ያሉ ያልተከፈሉ ሂሳቦች የሉም።")
+                    : canManageBills
+                      ? t("No open bills today.", "ዛሬ ክፍት ሂሳቦች የሉም።")
+                      : t("No active orders.", "ንቁ ትዕዛዞች የሉም።")}
+                  {openBillQuickFilter !== "earlier" && earlierVisibleOpenOrders.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setOpenBillQuickFilter("earlier")}
+                      className="mt-2 block w-full text-xs font-semibold text-ember hover:underline"
+                    >
+                      {t("View earlier unpaid bills", "ቀደም ያሉ ያልተከፈሉ ሂሳቦችን ይመልከቱ")} ({earlierVisibleOpenOrders.length})
+                    </button>
+                  ) : null}
                 </div>
               ) : filteredOpenOrders.length === 0 ? (
                 <div className="py-4 text-center text-sm text-muted-foreground">
-                  {t("No open bills for today.", "ለዛሬ ክፍት ሂሳቦች የሉም።")}
+                  {t("No bills match these filters.", "ከእነዚህ ማጣሪያዎች ጋር የሚዛመድ ሂሳብ የለም።")}
                 </div>
               ) : null}
               </div>

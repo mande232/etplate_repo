@@ -104,7 +104,10 @@ async function ensureSocket(): Promise<Socket | null> {
   if (socket) return socket;
   starting ??= (async () => {
     const { io } = await import("socket.io-client");
-    const s = io(WS_URL!, {
+    // A relative WS_URL (e.g. "/api" behind the dev proxy) would be read by
+    // socket.io as a namespace; connect to this page's origin instead.
+    const target = WS_URL!.startsWith("/") ? window.location.origin : WS_URL!;
+    const s = io(target, {
       path: "/socket.io",
       transports: ["websocket", "polling"],
       // Evaluated on every (re)connect, so a refreshed token is always used.

@@ -49,6 +49,7 @@ import { earnPoints, computeTier } from "./business";
 import { buildSalesRecordsFromOrder, dateKey, dateKeyFromDateTime, deductSalesRecordsForReturn } from "./sales-analytics";
 import {
   buildStoredReceiptFromOrder,
+  canWriteStoredReceiptsRole,
   upsertStoredReceipt,
   useStoredReceiptsModule,
   type StoredReceipt,
@@ -2279,7 +2280,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [orders, salesRecords, menuItems]);
 
+  const canWriteStoredReceipts = canWriteStoredReceiptsRole(authUser?.role);
   useEffect(() => {
+    // Only POS roles may write this module (the server answers 403 otherwise).
+    if (!canWriteStoredReceipts) return;
     const withReceipts = orders.filter((order) => order.receipt);
     if (withReceipts.length === 0) return;
     storedReceiptsState.setRecords((prev) => {
@@ -2291,7 +2295,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         prev,
       );
     });
-  }, [orders, storedReceiptsState.setRecords]);
+  }, [canWriteStoredReceipts, orders, storedReceiptsState.setRecords]);
 
   useEffect(() => {
     if (!isBackendConfigured) return;

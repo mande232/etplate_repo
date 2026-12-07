@@ -1722,11 +1722,14 @@ export function resolveDailyDashboardPeriodStart(
     (row) => row.date === today && (workspace === "all" || row.location === workspace),
   );
   if (todays.length === 0) return null;
-  return (
-    todays
-      .map((row) => row.closedAt || `${row.date}T23:59:59.999Z`)
-      .sort((a, b) => b.localeCompare(a))[0] ?? null
-  );
+  // Only a real closing moment resets the day. A closing with no/unreadable time
+  // used to fall back to 23:59:59 — a cutoff in the future that hid every bill
+  // and sale made that day, new ones included.
+  const stamps = todays
+    .map((row) => (row.closedAt?.includes("T") ? Date.parse(row.closedAt) : Number.NaN))
+    .filter((ms) => Number.isFinite(ms));
+  if (stamps.length === 0) return null;
+  return new Date(Math.max(...stamps)).toISOString();
 }
 
 /**

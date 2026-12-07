@@ -10,6 +10,21 @@ import { EMPTY_MODULE_RECORDS, useModuleRecords } from "./module-records.ts";
 
 export const STORED_RECEIPTS_MODULE_KEY = "pos-stored-receipts";
 
+/** Mirrors POS_ROLES for "pos-stored-receipts" in server/src/modules/auth/permissions.ts. */
+const STORED_RECEIPTS_WRITE_ROLES: ReadonlySet<string> = new Set([
+  "Administrator",
+  "Branch Manager",
+  "Supervisor",
+  "Cashier",
+  "Waiter",
+  "Bartender",
+  "Bar Staff",
+]);
+
+export function canWriteStoredReceiptsRole(role: string | null | undefined) {
+  return Boolean(role && STORED_RECEIPTS_WRITE_ROLES.has(role));
+}
+
 export type StoredReceiptLine = {
   name: string;
   qty: number;
