@@ -6,7 +6,7 @@ import {
   type UserRole,
 } from "./auth-context.ts";
 import { isFinalOrderStatus, type Order, type ProductionStation } from "./demo-data.ts";
-import { canApproveReturnOrder, summarizeReturnRequestedLines } from "./orders-ops.ts";
+import { canApproveReturnOrder, isOrderToday, summarizeReturnRequestedLines } from "./orders-ops.ts";
 import { ordersWithPendingWaiterTransfer } from "./waiter-bill-transfer.ts";
 import {
   orderOwnedBy,
@@ -640,11 +640,13 @@ export function getNotificationsForUser(
   }
 
   if (role === "Waiter") {
+    // Today's bills only, the same day as the POS open-bills list.
     orders
       .filter(
         (order) =>
           !isFinalOrderStatus(order.status) &&
-          (orderOwnedBy(order, user)),
+          isOrderToday(order) &&
+          orderOwnedBy(order, user),
       )
       .forEach((order) => {
         notifications.push({
