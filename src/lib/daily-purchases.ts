@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ExpenseRecord } from "./demo-data.ts";
 import { useModuleRecords } from "./module-records.ts";
@@ -1478,10 +1478,26 @@ export function useDailyPurchasesModule() {
     [settingsState.records],
   );
 
+  // Rows from the durable purchase tables. The module-records cache can be wiped
+  // by a hydrate that finds the server's module copy empty; keeping these apart
+  // and merging them into what we return stops balances from flashing to 0.
+  const [durable, setDurable] = useState<{
+    purchases: DailyPurchaseDocument[];
+    advances: StorekeeperCashAdvance[];
+    pettyCashFunds: PettyCashFund[];
+    pettyCashLedger: PettyCashLedgerEntry[];
+  }>({ purchases: [], advances: [], pettyCashFunds: [], pettyCashLedger: [] });
+
   useEffect(() => {
     let active = true;
-    void loadDailyPurchasesSnapshot().then((snapshot) => {
+    const load = () => void loadDailyPurchasesSnapshot().then((snapshot) => {
       if (!active || !snapshot) return;
+      setDurable({
+        purchases: snapshot.purchases,
+        advances: snapshot.advances,
+        pettyCashFunds: snapshot.pettyCashFunds,
+        pettyCashLedger: snapshot.pettyCashLedger,
+      });
       purchasesState.setRecordsLocalOnly((prev) => {
         const merged = snapshot.purchases.length > 0 ? mergeDocumentsById(snapshot.purchases, prev) : prev;
         const remoteIds = new Set(snapshot.purchases.map((row) => row.id));
@@ -1518,8 +1534,15 @@ export function useDailyPurchasesModule() {
         settingsState.setRecordsLocalOnly([normalizeDailyPurchaseSettings(snapshot.settings)]);
       }
     });
+    load();
+    // Refresh when the tab comes back so other devices' purchases show up.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [
     advancesState.setRecordsLocalOnly,
@@ -1552,11 +1575,29 @@ export function useDailyPurchasesModule() {
     syncDailyPurchaseSettingsRecord(saved);
   }, [settingsState]);
 
+  // Live module records win when newer; durable rows fill in anything missing.
+  const purchases = useMemo(
+    () => mergeDocumentsById(purchasesState.records, durable.purchases),
+    [purchasesState.records, durable.purchases],
+  );
+  const advances = useMemo(
+    () => mergeDocumentsById(advancesState.records, durable.advances),
+    [advancesState.records, durable.advances],
+  );
+  const pettyCashFunds = useMemo(
+    () => mergeDocumentsById(pettyCashFundsState.records, durable.pettyCashFunds),
+    [pettyCashFundsState.records, durable.pettyCashFunds],
+  );
+  const pettyCashLedger = useMemo(
+    () => mergeDocumentsById(pettyCashLedgerState.records, durable.pettyCashLedger),
+    [pettyCashLedgerState.records, durable.pettyCashLedger],
+  );
+
   return {
-    purchases: purchasesState.records,
-    advances: advancesState.records,
-    pettyCashFunds: pettyCashFundsState.records,
-    pettyCashLedger: pettyCashLedgerState.records,
+    purchases,
+    advances,
+    pettyCashFunds,
+    pettyCashLedger,
     settings,
     loading:
       purchasesState.loading ||
