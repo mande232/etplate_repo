@@ -89,7 +89,7 @@ import {
   canRequestReturnOrder,
   displayPaymentStatus,
   hasLiveBillBlockingSeat,
-  isOpenBillInCurrentServicePeriod,
+  isOrderToday,
   paymentBadgeClass,
   returnQtyMapFromLines,
   statusBadgeClass,
@@ -858,15 +858,12 @@ function POS() {
       store.orders.filter(
         (order) =>
           order.status === "PENDING_CASHIER" &&
-          isOpenBillInCurrentServicePeriod(order, {
-            today: openBillTodayKey,
-            periodStart: openBillPeriodStart,
-          }),
+          isOrderToday(order),
       ),
-    [openBillPeriodStart, openBillTodayKey, store.orders],
+    [store.orders],
   );
-  // Today's unpaid bills only, starting fresh after the last cash-up — the same
-  // daily reset as Orders and the dashboard. Other days never show here.
+  // Today's unpaid bills only — the same calendar day as the Orders page, so the
+  // two always agree. A cash-up resets dashboard sales, never unpaid bills.
   const openOrders = useMemo(
     () =>
       store.orders.filter(
@@ -874,12 +871,9 @@ function POS() {
           !isFinalOrderStatus(order.status) &&
           order.paymentStatus !== "Paid" &&
           !isStaffConsumptionStationOrder(order) &&
-          isOpenBillInCurrentServicePeriod(order, {
-            today: openBillTodayKey,
-            periodStart: openBillPeriodStart,
-          }),
+          isOrderToday(order),
       ),
-    [openBillPeriodStart, openBillTodayKey, store.orders],
+    [store.orders],
   );
   const liveSeatOrders = useMemo(
     () =>
@@ -1757,10 +1751,7 @@ function POS() {
       const openOnTable = store.orders.find(
         (order) =>
           stillOccupiesTable(order) &&
-          isOpenBillInCurrentServicePeriod(order, {
-            today: openBillTodayKey,
-            periodStart: openBillPeriodStart,
-          }) &&
+          isOrderToday(order) &&
           canAddItemsToOrder(order) &&
           namesMatch(order.area, area) &&
           namesMatch(order.tableNumber, tableNumber) &&
