@@ -424,18 +424,11 @@ test("buildStationBonoText prints prices and a total for VIP and VVIP tables", (
   }
 });
 
-test("buildStationBonoText and HTML leave prices off for regular seating", () => {
+test("buildStationBonoText and HTML print prices and a total for regular seating too", () => {
   const tibs = line({ name: "Tibs", qty: 1, station: "Kitchen", unitPrice: 350 });
   const regular = order({ area: "Main Hall", items: [tibs], stationTickets: [] });
   const text = buildStationBonoText(regular, "Kitchen", [tibs], { lang: "en", calendar: "gregorian" });
-  assert.doesNotMatch(text, /350|TOTAL/);
+  assert.match(text, /TOTAL\s+350\.00/);
   const html = buildStationBonoHtml(regular, "Kitchen", [tibs], { lang: "en", calendar: "gregorian" });
-  assert.doesNotMatch(html, /class="price"|class="total"/);
-  const vipHtml = buildStationBonoHtml(
-    order({ area: "VIP", items: [tibs], stationTickets: [] }),
-    "Kitchen",
-    [tibs],
-    { lang: "en", calendar: "gregorian" },
-  );
-  assert.match(vipHtml, /class="total"><span>TOTAL<\/span><span>350\.00/);
+  assert.match(html, /class="total"><span>TOTAL<\/span><span>350\.00/);
 });

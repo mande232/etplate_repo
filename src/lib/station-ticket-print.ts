@@ -10,7 +10,6 @@ import {
   translateBonoUnit,
   type BonoLang,
 } from "./station-ticket-i18n.ts";
-import { seatingTier } from "./seating-price.ts";
 import { loadSystemSettings } from "./system-settings.ts";
 import { showError, showSuccess } from "./toast.ts";
 
@@ -194,9 +193,12 @@ function weightLabel(item: OrderLine, lang: BonoLang = "en") {
   return `${qty} ${translateBonoUnit(unit, lang)}`;
 }
 
-/** Prices print on the bono only for VIP and VVIP seating; other areas get the plain kitchen slip. */
-export function bonoShowsPrices(order: Pick<Order, "area">) {
-  return seatingTier(order.area) !== "regular";
+/**
+ * Prices and a total print on every station's bono, for every seating area
+ * (once VIP/VVIP only). Kept as a function so a per-area rule can come back.
+ */
+export function bonoShowsPrices(_order: Pick<Order, "area">) {
+  return true;
 }
 
 function formatBonoMoney(value: number) {
