@@ -223,7 +223,8 @@ function useAuthState() {
       if (document.visibilityState !== "visible") return;
       void listStaff().then(setUsers, (error) => console.warn("Failed to refresh staff", error));
     };
-    const timer = window.setInterval(refresh, 60_000);
+    // Staff changes are rare; focus also refreshes, so a slow backup timer is enough.
+    const timer = window.setInterval(refresh, 5 * 60_000);
     window.addEventListener("focus", refresh);
     return () => {
       window.clearInterval(timer);

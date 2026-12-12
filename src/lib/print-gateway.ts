@@ -86,7 +86,8 @@ export function useFailedPrintReprintJobs(enabled: boolean) {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void load();
-    }, 60_000);
+      // Job changes arrive live via subscribePrintJobs; this is only a backup.
+    }, 5 * 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

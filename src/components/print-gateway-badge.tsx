@@ -179,7 +179,8 @@ export function PrintGatewayBadge() {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void refresh();
-    }, 60_000);
+      // Job changes arrive live; this mainly keeps the agent's online status fresh.
+    }, 2 * 60_000);
     return () => window.clearInterval(timer);
   }, [canSee, refresh]);
 
