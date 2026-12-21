@@ -613,6 +613,9 @@ export function itemMatchesLocationFilter(
   departmentScoped: boolean,
 ): boolean {
   if (locationFilter === "ALL") return true;
-  if (!departmentScoped) return item.preferredLocation === locationFilter;
-  return itemBalanceLocations(item.id, balances).includes(locationFilter as StockLocation);
+  const heldThere = itemBalanceLocations(item.id, balances).includes(locationFilter as StockLocation);
+  if (departmentScoped) return heldThere;
+  // An item is "at" its home location and wherever it has stock (e.g. home Main
+  // Bar with reserve in Store 1): filtering Store 1 must list it.
+  return item.preferredLocation === locationFilter || heldThere;
 }

@@ -566,10 +566,15 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
         workspace === "all" ? assigned : assigned.filter((loc) => loc === workspace);
       return [...inWorkspace].sort((a, b) => a.localeCompare(b));
     }
-    return Array.from(new Set(scopedItems.map((item) => item.preferredLocation))).sort((a, b) =>
-      a.localeCompare(b),
-    );
-  }, [access, isDepartmentScopedUser, scopedItems, workspace]);
+    // Home locations plus every location holding stock: reserve kept in Store 1
+    // for items whose home is a bar must still be selectable.
+    return Array.from(
+      new Set([
+        ...scopedItems.map((item) => item.preferredLocation),
+        ...scopedBalances.filter((row) => row.quantity !== 0).map((row) => row.location),
+      ]),
+    ).sort((a, b) => a.localeCompare(b));
+  }, [access, isDepartmentScopedUser, scopedItems, scopedBalances, workspace]);
 
   const filteredStockItems = useMemo(() => {
     const search = itemSearch.trim().toLowerCase();
@@ -2307,8 +2312,9 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
                   <td className="px-4 py-3 text-right font-mono">{item.vvipSellingPrice ? formatETB(item.vvipSellingPrice) : "-"}</td>
                   <td className="px-4 py-3 text-right font-mono">
                     {(() => {
-                      const onHand = itemAvailableQuantity(item.id, scopedBalances);
-                      const incoming = itemIncomingQuantity(item.id, scopedBalances);
+                      // With a location picked, show that location's stock, not the all-location total.
+                      const onHand = itemAvailableQuantity(item.id, scopedBalances, itemLocationFilter as StockLocation | "ALL");
+                      const incoming = itemIncomingQuantity(item.id, scopedBalances, itemLocationFilter as StockLocation | "ALL");
                       if (incoming > 0) {
                         return (
                           <span title={t("On-hand (in transit after dispatch, not yet received)", "ባለ እጅ (ከመላክ በኋላ በመንገድ ላይ፣ ገና አልተቀበለም)")}>

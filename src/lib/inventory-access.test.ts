@@ -141,6 +141,21 @@ test("department users see balance location, not catalog preferred Store", () =>
   );
 });
 
+test("admin location filter finds reserve stock kept away from the item's home", () => {
+  // Home is the bar; 1,500 sits in Store 1 as reserve and 1,500 behind the bar.
+  const balances = [
+    { itemId: "stk-arada", location: "Store 1", quantity: 1500, availableQuantity: 1500, reservedQuantity: 0 },
+    { itemId: "stk-arada", location: "Main Bar", quantity: 1500, availableQuantity: 1500, reservedQuantity: 0 },
+  ] as StockLocationBalance[];
+  const item = { id: "stk-arada", preferredLocation: "Main Bar" as const };
+  assert.equal(itemMatchesLocationFilter(item, balances, "Store 1", false), true);
+  assert.equal(itemMatchesLocationFilter(item, balances, "Main Bar", false), true);
+  assert.equal(itemMatchesLocationFilter(item, balances, "VIP Bar", false), false);
+  // Per-location quantity for the CURRENT column; the total without a filter.
+  assert.equal(itemAvailableQuantity("stk-arada", balances, "Store 1"), 1500);
+  assert.equal(itemAvailableQuantity("stk-arada", balances, "ALL"), 3000);
+});
+
 test("only store keepers and branch managers can manage stock master items", () => {
   const barAccess = buildInventoryAccessContext(barUser);
   const store1Access = buildInventoryAccessContext(store1Keeper);
