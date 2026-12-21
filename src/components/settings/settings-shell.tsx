@@ -14,6 +14,7 @@ import {
 } from "@/components/settings/settings-shared";
 import { Card, Chip, PageHeader } from "@/components/ui-kit";
 import { useAuth } from "@/lib/auth-context";
+import { useHiddenStockControls } from "@/hooks/use-hidden-stock-controls";
 import { normalizeRestaurantProfile, type RestaurantProfile } from "@/lib/brand";
 import { showError, showSuccess } from "@/lib/toast";
 import {
@@ -133,6 +134,7 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
 
   const role = user?.role ?? "Cashier";
   const canEdit = canEditSettingsSection(section, role);
+  const showStockPosControls = useHiddenStockControls();
   const datePrefs = calendarDraft;
   const timezone = profileDraft.timezone || calendarDraft.timezone || DEFAULT_TIMEZONE;
   const branchName = store.restaurantProfile.address || user?.branch || t("Main Branch", "ዋና ቅርንጫፍ");
@@ -580,6 +582,8 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
       case "pos":
         return (
           <div className="space-y-2">
+            {showStockPosControls ? (
+              <>
             <ToggleRow
               label={t("Disconnect POS items from stock", "የPOS እቃዎችን ከክምችት አላቅ")}
               enabled={posDraft.disconnectPosMenuFromStock}
@@ -591,6 +595,8 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
                 "ሲበራ ካሸር የሜኑ እቃዎችን ያለ ክምችት ፍተሻ፣ ሪዘርቭ ወይም ቅነሳ መሸጥ ይችላል። እንደገና ለማገናኘት ያጥፉ።",
               )}
             </p>
+              </>
+            ) : null}
             {([
               ["showStockAvailability", t("Show stock availability", "ክምችት አሳይ")],
               ["showMenuImages", t("Show menu images", "ምስል አሳይ")],
