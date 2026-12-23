@@ -52,10 +52,10 @@ export function PosStockIntegrationButton({
       if (plan.link.length > 0) await saveMenuLinks(plan.link);
       const settings = loadSystemSettings();
       if (settings.pos.disconnectPosMenuFromStock) {
-        saveSystemSettings({
-          ...settings,
-          pos: { ...settings.pos, disconnectPosMenuFromStock: false },
-        });
+        saveSystemSettings(
+          { ...settings, pos: { ...settings.pos, disconnectPosMenuFromStock: false } },
+          { pos: { disconnectPosMenuFromStock: false } },
+        );
       }
       setConnectedTick((n) => n + 1);
       showSuccess(

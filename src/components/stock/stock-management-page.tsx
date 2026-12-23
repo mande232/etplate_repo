@@ -17,7 +17,6 @@ import { Card, Chip, Stat } from "@/components/ui-kit";
 import { StockWorkspaceHeader } from "@/components/stock/stock-workspace-header";
 import { PosStockIntegrationButton } from "@/components/stock/pos-stock-integration-button";
 import { POS_STOCK_INTEGRATION_ROLES } from "@/lib/pos-stock-integration";
-import { useHiddenStockControls } from "@/hooks/use-hidden-stock-controls";
 import { syncBackendMenuItems } from "@/lib/backend/pos-backend";
 import { countBarStockDrinkItems } from "@/lib/bar-stock-view";
 import { findStoreIssueVoucherForRequest } from "@/lib/store-issue-voucher-utils";
@@ -397,7 +396,6 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
   const showStaffConsumptionDetail = Boolean(user && canManageStaffConsumption(user.role));
   const showBarStockView = supportsBarStockView(workspace);
   const canManageStockMaster = Boolean(access && canManageStockMasterCatalog(access));
-  const showStockPosControls = useHiddenStockControls();
   const actorContext: InventoryActorContext = useMemo(
     () => (access ? buildInventoryActorContext(access) : { userName: "System", role: "Unknown" }),
     [access],
@@ -1841,7 +1839,7 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
           actions={
             <>
               <MoneyVisibilityToggle hidden={hideMoney} onToggle={toggleHideMoney} t={t} />
-              {showStockPosControls && POS_STOCK_INTEGRATION_ROLES.includes(user.role) ? (
+              {POS_STOCK_INTEGRATION_ROLES.includes(user.role) ? (
                 <PosStockIntegrationButton
                   menuItems={store.menuItems}
                   stockItems={stockModule.items}

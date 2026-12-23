@@ -4,6 +4,9 @@ import {
   SYSTEM_SETTINGS_MODULE_KEY,
   SYSTEM_SETTINGS_SAVED_EVENT,
   applyRemoteSystemSettings,
+  mergeSystemSettings,
+  normalizeSystemSettings,
+  type SystemSettingsSavedDetail,
   type SystemSettingsState,
 } from "./system-settings.ts";
 
@@ -31,8 +34,15 @@ export function useSystemSettingsSync() {
 
   useEffect(() => {
     function onSaved(event: Event) {
-      const state = (event as CustomEvent<SystemSettingsState>).detail;
-      setRecords([{ ...state, id: RECORD_ID }]);
+      const { state, changes } = (event as CustomEvent<SystemSettingsSavedDetail>).detail;
+      // Apply only what this save changed onto the shared copy, never this
+      // device's whole (possibly old) copy.
+      setRecords((prev) => {
+        const remote = prev.find((row) => row.id === RECORD_ID);
+        const { id: _id, ...current } = remote ?? { id: RECORD_ID };
+        const base = remote ? normalizeSystemSettings(current) : normalizeSystemSettings(state);
+        return [{ ...mergeSystemSettings(base, state, changes), id: RECORD_ID }];
+      });
     }
     window.addEventListener(SYSTEM_SETTINGS_SAVED_EVENT, onSaved);
     return () => window.removeEventListener(SYSTEM_SETTINGS_SAVED_EVENT, onSaved);

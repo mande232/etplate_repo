@@ -14,7 +14,10 @@ import {
 } from "@/components/settings/settings-shared";
 import { Card, Chip, PageHeader } from "@/components/ui-kit";
 import { useAuth } from "@/lib/auth-context";
-import { useHiddenStockControls } from "@/hooks/use-hidden-stock-controls";
+import { PosStockIntegrationButton } from "@/components/stock/pos-stock-integration-button";
+import { syncBackendMenuItems } from "@/lib/backend/pos-backend";
+import { POS_STOCK_INTEGRATION_ROLES } from "@/lib/pos-stock-integration";
+import type { MenuItem } from "@/lib/demo-data";
 import { normalizeRestaurantProfile, type RestaurantProfile } from "@/lib/brand";
 import { showError, showSuccess } from "@/lib/toast";
 import {
@@ -35,6 +38,7 @@ import {
   canEditSettingsSection,
   DEFAULT_SYSTEM_SETTINGS,
   loadSystemSettings,
+  changedSettingsFields,
   saveSystemSettings,
   searchSettingsSections,
   SETTINGS_GROUPS,
@@ -66,9 +70,10 @@ type StoreSlice = Pick<
   | "addMenuStation"
   | "renameMenuStation"
   | "removeMenuStation"
+  | "setMenuItems"
 >;
 
-type StockSlice = Pick<ReturnType<typeof useStockManagementModule>, "settings">;
+type StockSlice = Pick<ReturnType<typeof useStockManagementModule>, "settings" | "items" | "balances" | "saveItem">;
 
 export type SettingsShellProps = {
   store: StoreSlice;
@@ -134,7 +139,6 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
 
   const role = user?.role ?? "Cashier";
   const canEdit = canEditSettingsSection(section, role);
-  const showStockPosControls = useHiddenStockControls();
   const datePrefs = calendarDraft;
   const timezone = profileDraft.timezone || calendarDraft.timezone || DEFAULT_TIMEZONE;
   const branchName = store.restaurantProfile.address || user?.branch || t("Main Branch", "ዋና ቅርንጫፍ");
@@ -246,9 +250,13 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
       changedByRole: role,
       branch: branchName,
     });
-    saveSystemSettings(next);
-    setSystemSettings(next);
-    setSavedSettings(next);
+    // Send only the fields edited on this page, so a page opened before
+    // another device's change can't undo it.
+    const merged = saveSystemSettings(next, {
+      [key]: changedSettingsFields(savedSettings[key] as object, value as object),
+    });
+    setSystemSettings(merged);
+    setSavedSettings(merged);
   }
 
   async function saveSection() {
@@ -269,14 +277,15 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
           changedByRole: role,
           branch: branchName,
         });
+        let mergedSettings = nextSettings;
         try {
-          saveSystemSettings(nextSettings);
+          mergedSettings = saveSystemSettings(nextSettings);
         } catch (error) {
           // The restaurant profile is already saved on the server.
           console.warn("Could not cache the restaurant profile audit entry", error);
         }
-        setSystemSettings(nextSettings);
-        setSavedSettings(nextSettings);
+        setSystemSettings(mergedSettings);
+        setSavedSettings(mergedSettings);
         showSuccess(t("Restaurant profile saved.", "የምግብ ቤቱ መረጃ ተቀምጧል።"));
       } else if (section === "localization") {
         persistSystemSection("localization", localizationDraft, "localization");
@@ -582,8 +591,6 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
       case "pos":
         return (
           <div className="space-y-2">
-            {showStockPosControls ? (
-              <>
             <ToggleRow
               label={t("Disconnect POS items from stock", "የPOS እቃዎችን ከክምችት አላቅ")}
               enabled={posDraft.disconnectPosMenuFromStock}
@@ -595,7 +602,26 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
                 "ሲበራ ካሸር የሜኑ እቃዎችን ያለ ክምችት ፍተሻ፣ ሪዘርቭ ወይም ቅነሳ መሸጥ ይችላል። እንደገና ለማገናኘት ያጥፉ።",
               )}
             </p>
-              </>
+            {POS_STOCK_INTEGRATION_ROLES.includes(role) ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    "Link every menu item to a stock item and turn POS stock deduction on.",
+                    "እያንዳንዱን የምናሌ ዕቃ ከክምችት ዕቃ ጋር ያገናኙ እና የPOS ክምችት ቅነሳን ያብሩ።",
+                  )}
+                </p>
+                <PosStockIntegrationButton
+                  menuItems={store.menuItems}
+                  stockItems={stock.items}
+                  balances={stock.balances}
+                  saveStockItem={stock.saveItem}
+                  saveMenuLinks={async (links: MenuItem[]) => {
+                    await syncBackendMenuItems(links);
+                    const byId = new Map(links.map((item) => [item.id, item]));
+                    store.setMenuItems((prev) => prev.map((item) => byId.get(item.id) ?? item));
+                  }}
+                />
+              </div>
             ) : null}
             {([
               ["showStockAvailability", t("Show stock availability", "ክምችት አሳይ")],

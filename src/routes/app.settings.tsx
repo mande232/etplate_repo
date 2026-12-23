@@ -12,7 +12,7 @@ function SettingsRoute() {
   return (
     <SettingsShell
       store={store}
-      stock={{ settings: stock.settings }}
+      stock={{ settings: stock.settings, items: stock.items, balances: stock.balances, saveItem: stock.saveItem }}
     />
   );
 }

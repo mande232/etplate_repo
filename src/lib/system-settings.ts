@@ -296,22 +296,77 @@ export function loadSystemSettings(): SystemSettingsState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SYSTEM_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<SystemSettingsState>;
-    return {
-      ...DEFAULT_SYSTEM_SETTINGS,
-      ...parsed,
-      localization: { ...DEFAULT_LOCALIZATION, ...parsed.localization },
-      calendar: { ...DEFAULT_SYSTEM_SETTINGS.calendar, ...parsed.calendar },
-      receiptTax: { ...DEFAULT_RECEIPT_TAX, ...parsed.receiptTax },
-      orderRules: { ...DEFAULT_ORDER_RULES, ...parsed.orderRules },
-      pos: { ...DEFAULT_POS_SETTINGS, ...parsed.pos },
-      shift: { ...DEFAULT_SHIFT_SETTINGS, ...parsed.shift },
-      auditLog: parsed.auditLog ?? [],
-      sectionMeta: parsed.sectionMeta ?? {},
-    };
+    return normalizeSystemSettings(JSON.parse(raw) as Partial<SystemSettingsState>);
   } catch {
     return DEFAULT_SYSTEM_SETTINGS;
   }
+}
+
+/** Fills any missing section or field with its default. */
+export function normalizeSystemSettings(parsed: Partial<SystemSettingsState> | null | undefined): SystemSettingsState {
+  if (!parsed) return DEFAULT_SYSTEM_SETTINGS;
+  return {
+    ...DEFAULT_SYSTEM_SETTINGS,
+    ...parsed,
+    localization: { ...DEFAULT_LOCALIZATION, ...parsed.localization },
+    calendar: { ...DEFAULT_SYSTEM_SETTINGS.calendar, ...parsed.calendar },
+    receiptTax: { ...DEFAULT_RECEIPT_TAX, ...parsed.receiptTax },
+    orderRules: { ...DEFAULT_ORDER_RULES, ...parsed.orderRules },
+    pos: { ...DEFAULT_POS_SETTINGS, ...parsed.pos },
+    shift: { ...DEFAULT_SHIFT_SETTINGS, ...parsed.shift },
+    auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
+    sectionMeta: parsed.sectionMeta ?? {},
+  };
+}
+
+type EditableSettingsSection = "localization" | "calendar" | "receiptTax" | "orderRules" | "pos" | "shift";
+
+/** Only the fields a save actually changed, per section. */
+export type SystemSettingsChanges = {
+  [K in EditableSettingsSection]?: Partial<SystemSettingsState[K]>;
+};
+
+/** Fields of `next` that differ from `before` (shallow). */
+export function changedSettingsFields<T extends object>(before: T, next: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const key of Object.keys(next) as (keyof T)[]) {
+    if (JSON.stringify(before[key]) !== JSON.stringify(next[key])) out[key] = next[key];
+  }
+  return out;
+}
+
+/**
+ * Applies a save onto the latest settings without replacing them: only the
+ * fields in `changes` are written, audit entries are combined, and each
+ * section keeps its most recent "last updated" stamp.
+ *
+ * Saves used to send the device's whole copy. A device holding an old copy
+ * (e.g. one doing a printer test) then switched POS stock deduction back on
+ * for every device and wiped the change log.
+ */
+export function mergeSystemSettings(
+  base: SystemSettingsState,
+  saved: SystemSettingsState,
+  changes: SystemSettingsChanges,
+): SystemSettingsState {
+  const next: SystemSettingsState = { ...base };
+  for (const key of Object.keys(changes) as EditableSettingsSection[]) {
+    const patch = changes[key];
+    if (!patch || Object.keys(patch).length === 0) continue;
+    (next as Record<EditableSettingsSection, unknown>)[key] = { ...base[key], ...patch };
+  }
+  const byId = new Map<string, SettingsAuditEntry>();
+  for (const entry of [...base.auditLog, ...saved.auditLog]) byId.set(entry.id, entry);
+  next.auditLog = Array.from(byId.values())
+    .sort((a, b) => b.changedAtIso.localeCompare(a.changedAtIso))
+    .slice(0, 500);
+  const meta = { ...base.sectionMeta };
+  for (const [section, value] of Object.entries(saved.sectionMeta) as [SettingsSectionId, SectionMeta][]) {
+    const current = meta[section];
+    if (value && (!current || value.updatedAt > current.updatedAt)) meta[section] = value;
+  }
+  next.sectionMeta = meta;
+  return next;
 }
 
 /** Module-records key: settings are shared by every device of the restaurant. */
@@ -319,10 +374,20 @@ export const SYSTEM_SETTINGS_MODULE_KEY = "system-settings";
 /** Fired on a local save; `useSystemSettingsSync` sends it to the API. */
 export const SYSTEM_SETTINGS_SAVED_EVENT = "ethioplate:system-settings-saved";
 
-export function saveSystemSettings(state: SystemSettingsState) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  window.dispatchEvent(new CustomEvent(SYSTEM_SETTINGS_SAVED_EVENT, { detail: state }));
+export type SystemSettingsSavedDetail = { state: SystemSettingsState; changes: SystemSettingsChanges };
+
+/**
+ * Saves settings: `changes` lists the fields that were edited; everything else
+ * keeps its latest value. Audit entries and "last updated" stamps in `state`
+ * are added. Returns the merged settings now cached on this device.
+ */
+export function saveSystemSettings(state: SystemSettingsState, changes: SystemSettingsChanges = {}): SystemSettingsState {
+  if (typeof window === "undefined") return state;
+  const merged = mergeSystemSettings(loadSystemSettings(), state, changes);
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+  const detail: SystemSettingsSavedDetail = { state, changes };
+  window.dispatchEvent(new CustomEvent(SYSTEM_SETTINGS_SAVED_EVENT, { detail }));
+  return merged;
 }
 
 /** Settings saved on another device: cache them here without sending them back. */
