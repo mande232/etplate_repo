@@ -16,7 +16,7 @@ import {
   type StockRecipe,
 } from "./stock-management";
 import { getModuleRecordsSnapshot } from "./module-records";
-import { isPosMenuStockDisconnected } from "./system-settings";
+import { isPosMenuStockDisconnected, isPosStockLocationConnected, loadSystemSettings } from "./system-settings";
 
 export { isPosMenuStockDisconnected };
 
@@ -25,7 +25,19 @@ export type PosStockCloseEvent = Extract<
   "payment_completed" | "order_closed"
 >;
 
+/**
+ * Order lines as stock movements (deduction, reservation, wastage). Lines
+ * from stock locations left out of Settings → POS "stock locations" are
+ * dropped, so only those locations' sales touch stock.
+ */
 export function mapOrderLinesForStock(order: Order) {
+  const settings = loadSystemSettings();
+  return mapAllOrderLinesForStock(order).filter((line) =>
+    isPosStockLocationConnected(line.stockDeductionLocation, settings),
+  );
+}
+
+function mapAllOrderLinesForStock(order: Order) {
   return order.items.map((item) => {
     const prepStation = item.station;
     const finalStation = item.finalStation;

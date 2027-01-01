@@ -15,6 +15,7 @@ import {
 import { Card, Chip, PageHeader } from "@/components/ui-kit";
 import { useAuth } from "@/lib/auth-context";
 import { PosStockIntegrationButton } from "@/components/stock/pos-stock-integration-button";
+import { OPERATIONAL_STOCK_LOCATIONS } from "@/lib/stock-management";
 import { syncBackendMenuItems } from "@/lib/backend/pos-backend";
 import { POS_STOCK_INTEGRATION_ROLES } from "@/lib/pos-stock-integration";
 import type { MenuItem } from "@/lib/demo-data";
@@ -602,6 +603,44 @@ export function SettingsShell({ store, stock }: SettingsShellProps) {
                 "ሲበራ ካሸር የሜኑ እቃዎችን ያለ ክምችት ፍተሻ፣ ሪዘርቭ ወይም ቅነሳ መሸጥ ይችላል። እንደገና ለማገናኘት ያጥፉ።",
               )}
             </p>
+            {!posDraft.disconnectPosMenuFromStock ? (
+              <div className="rounded-lg border border-border px-3 py-2">
+                <div className="text-sm font-medium">{t("Stock-connected locations", "ከክምችት ጋር የተገናኙ ቦታዎች")}</div>
+                <p className="text-[11px] text-muted-foreground">
+                  {t(
+                    "Only sales from the ticked locations check and deduct stock. Tick none to connect every location.",
+                    "ከተመረጡት ቦታዎች የሚደረጉ ሽያጮች ብቻ ክምችት ይፈትሻሉ እና ይቀንሳሉ። ሁሉንም ለማገናኘት ምንም አይምረጡ።",
+                  )}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {OPERATIONAL_STOCK_LOCATIONS.map((location) => {
+                    const selected = (posDraft.posStockLocations ?? []).includes(location);
+                    return (
+                      <label
+                        key={location}
+                        className={`inline-flex items-center gap-2 rounded-lg border px-3 h-9 text-sm ${selected ? "border-ember bg-ember/10" : "border-border"} ${canEdit ? "cursor-pointer" : "opacity-60"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          disabled={!canEdit}
+                          onChange={(event) =>
+                            setPosDraft((c) => {
+                              const current = c.posStockLocations ?? [];
+                              const next = event.target.checked
+                                ? [...current.filter((row) => row !== location), location]
+                                : current.filter((row) => row !== location);
+                              return { ...c, posStockLocations: next };
+                            })
+                          }
+                        />
+                        {location}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             {POS_STOCK_INTEGRATION_ROLES.includes(role) ? (
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
                 <p className="text-xs text-muted-foreground">

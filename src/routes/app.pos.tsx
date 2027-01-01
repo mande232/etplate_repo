@@ -48,7 +48,7 @@ import {
   type StockUnitType,
   useStockManagementModule,
 } from "@/lib/stock-management";
-import { isPosMenuStockDisconnected } from "@/lib/system-settings";
+import { isPosMenuStockDisconnected, isPosStockLocationConnected } from "@/lib/system-settings";
 import { useStore } from "@/lib/store";
 import { resolveProductionStation, stationTone } from "@/lib/stations";
 import {
@@ -670,6 +670,20 @@ function POS() {
         menuCategory: item.category,
         stockPreferredLocation: directStockItem?.preferredLocation,
       }) ?? undefined;
+      if (!isPosStockLocationConnected(deductionLocation)) {
+        // This location's sales are not connected to stock (Settings → POS).
+        return {
+          tracked: false,
+          availableQty: null as number | null,
+          reservedQty: 0,
+          reorderLevel: 0,
+          source: null,
+          location: null as string | null,
+          bottleneckItemId: null as string | null,
+          bottleneckItemName: null as string | null,
+          stockItemId: null as string | null,
+        };
+      }
       const recipe = stockRecipesByMenuName.get(normalizedKey(item.name_en));
       if (recipe || item.stockDeductionRule === "recipe") {
         if (recipe) {

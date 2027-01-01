@@ -129,6 +129,11 @@ export type PosSettings = {
   defaultOrderType: string;
   /** When true, POS sales skip stock checks, reservations, and deductions. */
   disconnectPosMenuFromStock: boolean;
+  /**
+   * With POS connected to stock: only order lines deducted from these stock
+   * locations (e.g. ["VIP Bar"]) reserve, check and deduct stock. Empty = all.
+   */
+  posStockLocations: string[];
   showStockAvailability: boolean;
   showMenuImages: boolean;
   showPreparationTimes: boolean;
@@ -250,6 +255,7 @@ export const DEFAULT_ORDER_RULES: OrderRulesSettings = {
 export const DEFAULT_POS_SETTINGS: PosSettings = {
   defaultOrderType: "Dine-in",
   disconnectPosMenuFromStock: false,
+  posStockLocations: [],
   showStockAvailability: true,
   showMenuImages: true,
   showPreparationTimes: true,
@@ -290,6 +296,14 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsState = {
 /** Live POS ↔ stock link. Managers toggle this in Settings → POS. */
 export function isPosMenuStockDisconnected() {
   return Boolean(loadSystemSettings().pos.disconnectPosMenuFromStock);
+}
+
+/** Whether POS sales deducted from `location` touch stock (see posStockLocations). */
+export function isPosStockLocationConnected(location: string | null | undefined, settings = loadSystemSettings()) {
+  if (settings.pos.disconnectPosMenuFromStock) return false;
+  const only = Array.isArray(settings.pos.posStockLocations) ? settings.pos.posStockLocations : [];
+  if (only.length === 0) return true;
+  return Boolean(location && only.includes(location));
 }
 
 export function loadSystemSettings(): SystemSettingsState {

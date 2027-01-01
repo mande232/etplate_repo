@@ -57,3 +57,17 @@ test("switching stock deduction on still works when it is the edited field", () 
   const merged = mergeSystemSettings(shared(), shared(), { pos: { disconnectPosMenuFromStock: false } });
   assert.equal(merged.pos.disconnectPosMenuFromStock, false);
 });
+
+test("stock-connected locations: only the listed locations touch stock", async () => {
+  const { isPosStockLocationConnected } = await import("./system-settings.ts");
+  const withPos = (pos: Partial<SystemSettingsState["pos"]>) =>
+    ({ ...DEFAULT_SYSTEM_SETTINGS, pos: { ...DEFAULT_SYSTEM_SETTINGS.pos, ...pos } }) as SystemSettingsState;
+  const vipOnly = withPos({ disconnectPosMenuFromStock: false, posStockLocations: ["VIP Bar"] });
+  assert.equal(isPosStockLocationConnected("VIP Bar", vipOnly), true);
+  assert.equal(isPosStockLocationConnected("Main Bar", vipOnly), false);
+  assert.equal(isPosStockLocationConnected(undefined, vipOnly), false);
+  const all = withPos({ disconnectPosMenuFromStock: false, posStockLocations: [] });
+  assert.equal(isPosStockLocationConnected("Main Bar", all), true);
+  const off = withPos({ disconnectPosMenuFromStock: true, posStockLocations: ["VIP Bar"] });
+  assert.equal(isPosStockLocationConnected("VIP Bar", off), false, "disconnect still switches everything off");
+});
