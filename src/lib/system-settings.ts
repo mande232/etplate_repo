@@ -1,3 +1,4 @@
+import { safeSetItem } from "./safe-storage.ts";
 import {
   DEFAULT_DATE_TIME_PREFERENCES,
   type DateTimePreferences,
@@ -384,7 +385,7 @@ export type SystemSettingsSavedDetail = { state: SystemSettingsState; changes: S
 export function saveSystemSettings(state: SystemSettingsState, changes: SystemSettingsChanges = {}): SystemSettingsState {
   if (typeof window === "undefined") return state;
   const merged = mergeSystemSettings(loadSystemSettings(), state, changes);
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+  safeSetItem(STORAGE_KEY, JSON.stringify(merged));
   const detail: SystemSettingsSavedDetail = { state, changes };
   window.dispatchEvent(new CustomEvent(SYSTEM_SETTINGS_SAVED_EVENT, { detail }));
   return merged;
@@ -393,7 +394,7 @@ export function saveSystemSettings(state: SystemSettingsState, changes: SystemSe
 /** Settings saved on another device: cache them here without sending them back. */
 export function applyRemoteSystemSettings(state: Partial<SystemSettingsState>) {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  safeSetItem(STORAGE_KEY, JSON.stringify(state));
 }
 
 export function searchSettingsSections(query: string): SettingsSectionId[] {

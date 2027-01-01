@@ -1,3 +1,4 @@
+import { safeSetItem } from "./safe-storage.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, getSessionUser, isBackendConfigured, onSessionChange } from "./backend/http.ts";
@@ -113,12 +114,8 @@ function safeLocalStorageSet(key: string, value: string): boolean {
   } catch (error) {
     if (!isQuotaExceededError(error)) return false;
     evictPendingSyncCaches();
-    try {
-      window.localStorage.setItem(key, value);
-      return true;
-    } catch {
-      return false;
-    }
+    // Still full: drop the largest server-refillable caches and retry.
+    return safeSetItem(key, value);
   }
 }
 

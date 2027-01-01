@@ -17,6 +17,7 @@ import { Card, Chip, Stat } from "@/components/ui-kit";
 import { StockWorkspaceHeader } from "@/components/stock/stock-workspace-header";
 import { PosStockIntegrationButton } from "@/components/stock/pos-stock-integration-button";
 import { POS_STOCK_INTEGRATION_ROLES } from "@/lib/pos-stock-integration";
+import { buildSetQuantityEntry, canSetStockQuantityDirectly } from "@/lib/stock-quantity-set";
 import { syncBackendMenuItems } from "@/lib/backend/pos-backend";
 import { countBarStockDrinkItems } from "@/lib/bar-stock-view";
 import { findStoreIssueVoucherForRequest } from "@/lib/store-issue-voucher-utils";
@@ -178,6 +179,7 @@ import {
   type StoreIssueVoucherDocument,
   type StoreTransferVoucherDocument,
   type StockLocation,
+  type StockLocationBalance,
   type StockManagedItem,
   type StockRecipe,
   type StockRecipeLine,
@@ -376,6 +378,7 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
     return requested && requested.length > 0 ? requested : "dashboard";
   });
   const [editingItem, setEditingItem] = useState<StockManagedItem | null>(null);
+  const [settingQtyItem, setSettingQtyItem] = useState<StockManagedItem | null>(null);
   const [editingRecipe, setEditingRecipe] = useState<StockRecipe | null>(null);
   const [itemSearch, setItemSearch] = useState("");
   const [itemCategoryFilter, setItemCategoryFilter] = useState("ALL");
@@ -2264,35 +2267,39 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
               </button>
             </div>
           </div>
-          <table className="w-full text-sm">
+          {/* Scrolls sideways on small screens; Edit/Delete stay pinned on the right. */}
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-surface-2 text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="text-left px-4 py-3">{t("Item", "እቃ")}</th>
-                <th className="text-left px-4 py-3">{t("Category", "ምድብ")}</th>
-                <th className="text-left px-4 py-3">{t("Unit", "አሃድ")}</th>
+                <th className="hidden md:table-cell text-left px-4 py-3">{t("Category", "ምድብ")}</th>
+                <th className="hidden lg:table-cell text-left px-4 py-3">{t("Unit", "አሃድ")}</th>
                 <th className="text-left px-4 py-3">{t("Location", "ቦታ")}</th>
-                <th className="text-right px-4 py-3">{t("Purchase", "የግዢ ዋጋ")}</th>
+                <th className="hidden md:table-cell text-right px-4 py-3">{t("Purchase", "የግዢ ዋጋ")}</th>
                 <th className="text-right px-4 py-3">{t("Sell", "የሽያጭ ዋጋ")}</th>
-                <th className="text-right px-4 py-3">{t("VIP", "VIP")}</th>
-                <th className="text-right px-4 py-3">{t("VVIP", "VVIP")}</th>
+                <th className="hidden xl:table-cell text-right px-4 py-3">{t("VIP", "VIP")}</th>
+                <th className="hidden xl:table-cell text-right px-4 py-3">{t("VVIP", "VVIP")}</th>
                 <th className="text-right px-4 py-3">{t("Current", "አሁን ያለ")}</th>
                 <th className="text-right px-4 py-3">{t("Reorder", "የመደገፊያ ደረጃ")}</th>
-                {canManageStockMaster ? <th className="text-right px-4 py-3"></th> : null}
+                {canManageStockMaster ? (
+                  <th className="sticky right-0 z-10 bg-surface-2 text-right px-4 py-3">{t("Actions", "ተግባራት")}</th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
               {paginatedStockItems.map((item) => (
-                <tr key={item.id} className="border-t border-border hover:bg-surface-2/60">
+                <tr key={item.id} className="group border-t border-border hover:bg-surface-2/60">
                   <td className="px-4 py-3">
                     <div className="font-medium">{item.name}</div>
                     <div className="text-xs text-muted-foreground">{item.supplierName || "-"}</div>
                   </td>
-                  <td className="px-4 py-3">{item.category}</td>
-                  <td className="px-4 py-3 font-mono text-muted-foreground">{item.baseUnit}</td>
+                  <td className="hidden md:table-cell px-4 py-3">{item.category}</td>
+                  <td className="hidden lg:table-cell px-4 py-3 font-mono text-muted-foreground">{item.baseUnit}</td>
                   <td className="px-4 py-3">
                     {displayItemStockLocation(item, scopedBalances, access, workspace)}
                   </td>
-                  <td className="px-4 py-3 text-right font-mono">
+                  <td className="hidden md:table-cell px-4 py-3 text-right font-mono">
                     {item.purchasePrice > 0 ? (
                       formatETB(item.purchasePrice)
                     ) : (
@@ -2308,8 +2315,8 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
                     )}
                   </td>
                   <td className="px-4 py-3 text-right font-mono">{formatETB(item.sellingPrice)}</td>
-                  <td className="px-4 py-3 text-right font-mono">{item.vipSellingPrice ? formatETB(item.vipSellingPrice) : "-"}</td>
-                  <td className="px-4 py-3 text-right font-mono">{item.vvipSellingPrice ? formatETB(item.vvipSellingPrice) : "-"}</td>
+                  <td className="hidden xl:table-cell px-4 py-3 text-right font-mono">{item.vipSellingPrice ? formatETB(item.vipSellingPrice) : "-"}</td>
+                  <td className="hidden xl:table-cell px-4 py-3 text-right font-mono">{item.vvipSellingPrice ? formatETB(item.vvipSellingPrice) : "-"}</td>
                   <td className="px-4 py-3 text-right font-mono">
                     {(() => {
                       // With a location picked, show that location's stock, not the all-location total.
@@ -2328,11 +2335,29 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
                   </td>
                   <td className="px-4 py-3 text-right font-mono">{item.reorderLevel}</td>
                   {canManageStockMaster ? (
-                    <td className="px-4 py-3 text-right">
+                    <td className="sticky right-0 z-10 bg-card group-hover:bg-surface-2 px-3 py-2 text-right whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]">
                       {canManageStockMasterItem(access, item) ? (
-                        <div className="flex items-center justify-end gap-3">
-                          <button onClick={() => setEditingItem(item)} className="text-xs text-ember hover:underline">{t("Edit", "ቀይር")}</button>
-                          <button onClick={() => deleteStockItem(item)} className="text-xs text-destructive hover:underline">{t("Delete", "ሰርዝ")}</button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          {canSetStockQuantityDirectly(user.role) ? (
+                            <button
+                              onClick={() => setSettingQtyItem(item)}
+                              className="h-8 px-3 rounded-md border border-border text-xs font-medium hover:bg-surface-2"
+                            >
+                              {t("Set qty", "ብዛት አስተካክል")}
+                            </button>
+                          ) : null}
+                          <button
+                            onClick={() => setEditingItem(item)}
+                            className="h-8 px-3 rounded-md border border-border text-xs font-medium text-ember hover:bg-surface-2"
+                          >
+                            {t("Edit", "ቀይር")}
+                          </button>
+                          <button
+                            onClick={() => deleteStockItem(item)}
+                            className="h-8 px-3 rounded-md border border-border text-xs font-medium text-destructive hover:bg-destructive/10"
+                          >
+                            {t("Delete", "ሰርዝ")}
+                          </button>
                         </div>
                       ) : null}
                     </td>
@@ -2348,6 +2373,7 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
               )}
             </tbody>
           </table>
+          </div>
           <TablePagination
             page={itemPage}
             totalPages={stockItemTotalPages}
@@ -2639,6 +2665,40 @@ export function StockManagementPage({ initialTab }: { initialTab?: StockTabId } 
             stockModule.saveItem(item);
             setEditingItem(null);
             showSuccess(t("Stock item saved successfully.", "የክምችት እቃው በትክክል ተቀምጧል።"));
+          }}
+        />
+      )}
+      {settingQtyItem && access && canSetStockQuantityDirectly(user.role) && (
+        <SetStockQuantityModal
+          item={settingQtyItem}
+          balances={stockModule.balances}
+          locationOptions={stockMasterLocationOptions(access)}
+          initialLocation={
+            itemLocationFilter !== "ALL" ? (itemLocationFilter as StockLocation) : settingQtyItem.preferredLocation
+          }
+          onClose={() => setSettingQtyItem(null)}
+          onSubmit={({ location, currentQty, targetQty, reason }) => {
+            const entry = buildSetQuantityEntry({
+              item: settingQtyItem,
+              location,
+              currentQty,
+              targetQty,
+              reason,
+              enteredBy: nowUserName(user?.name),
+            });
+            if (!entry) {
+              showInfo(t("Quantity is unchanged.", "ብዛቱ አልተቀየረም።"));
+              setSettingQtyItem(null);
+              return;
+            }
+            stockModule.saveLedgerEntry(entry);
+            setSettingQtyItem(null);
+            showSuccess(
+              t(
+                `${settingQtyItem.name} at ${location} set to ${targetQty} ${settingQtyItem.baseUnit}.`,
+                `${settingQtyItem.name} በ${location} ወደ ${targetQty} ${settingQtyItem.baseUnit} ተቀምጧል።`,
+              ),
+            );
           }}
         />
       )}
@@ -4006,7 +4066,7 @@ function DocumentHistoryPanel({
               <th className="text-left px-3 py-2">{t("Status", "ሁኔታ")}</th>
               <th className="text-left px-3 py-2">{t("Created", "የተፈጠረ")}</th>
               <th className="text-left px-3 py-2">{t("User", "ተጠቃሚ")}</th>
-              <th className="text-right px-3 py-2">{t("Action", "እርምጃ")}</th>
+              <th className="sticky right-0 z-10 bg-surface-2 text-right px-3 py-2">{t("Action", "እርምጃ")}</th>
             </tr>
           </thead>
           <tbody>
@@ -4037,7 +4097,7 @@ function DocumentHistoryPanel({
                       </div>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2 align-top text-right space-x-3">
+                  <td className="sticky right-0 z-10 bg-card whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)] px-3 py-2 align-top text-right space-x-3">
                     <button onClick={() => setExpanded(open ? null : key)} className="text-xs text-ember hover:underline">{open ? t("Hide history", "ታሪክ ደብቅ") : t("History", "ታሪክ")}</button>
                     {"allowReverse" in doc && doc.allowReverse === false ? null : (
                       <button onClick={() => onReverse(doc.number, doc.type)} className="text-xs text-destructive hover:underline">{t("Reverse", "ተመላሽ")}</button>
@@ -5042,7 +5102,10 @@ function StockItemEditor({
           </>
         )}
         <div className="md:col-span-2 text-xs text-muted-foreground">
-          {t("Quantity changes only through approved inventory documents (GRV, issue, transfer, adjustment, POS).", "ብዛት የሚቀየረው በተፈቀዱ የክምችት ሰነዶች ብቻ ነው (GRV፣ መስጫ፣ ዝውውር፣ ማስተካከያ፣ POS)።")}
+          {t(
+            "Quantity changes through inventory documents (GRV, issue, transfer, adjustment, POS). Administrators and branch managers can also use \"Set qty\" in the stock list.",
+            "ብዛት የሚቀየረው በክምችት ሰነዶች ነው (GRV፣ መስጫ፣ ዝውውር፣ ማስተካከያ፣ POS)። አስተዳዳሪዎች እና የቅርንጫፍ ሥራ አስኪያጆች በክምችት ዝርዝሩ \"ብዛት አስተካክል\" መጠቀም ይችላሉ።",
+          )}
         </div>
         <Select
           label="Supplier"
@@ -5399,6 +5462,99 @@ function StockRecipeEditor({
           className="h-10 px-4 rounded-lg bg-ember text-ember-foreground text-sm font-semibold"
         >
           {t("Save Recipe", "የምግብ አዘገጅ አስቀምጥ")}
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+
+/**
+ * Administrator / Branch Manager: set an item's quantity at one location
+ * directly. Posts one immutable adjustment entry (no purchase or approval).
+ */
+function SetStockQuantityModal({
+  item,
+  balances,
+  locationOptions,
+  initialLocation,
+  onClose,
+  onSubmit,
+}: {
+  item: StockManagedItem;
+  balances: StockLocationBalance[];
+  locationOptions: StockLocation[];
+  initialLocation: StockLocation;
+  onClose: () => void;
+  onSubmit: (input: { location: StockLocation; currentQty: number; targetQty: number; reason: string }) => void;
+}) {
+  const t = useT();
+  const options = locationOptions.includes(initialLocation) ? locationOptions : [initialLocation, ...locationOptions];
+  const [location, setLocation] = useState<StockLocation>(initialLocation);
+  const currentQty = balances
+    .filter((row) => row.itemId === item.id && row.location === location)
+    .reduce((sum, row) => sum + row.quantity, 0);
+  const [target, setTarget] = useState(String(currentQty));
+  const [reason, setReason] = useState("");
+  const targetQty = Number(target);
+  const validTarget = target.trim() !== "" && Number.isFinite(targetQty) && targetQty >= 0;
+  const diff = validTarget ? Math.round((targetQty - currentQty) * 1000) / 1000 : 0;
+
+  function submit() {
+    if (!validTarget) {
+      showError(t("Enter a quantity of 0 or more.", "0 ወይም ከዚያ በላይ ብዛት ያስገቡ።"));
+      return;
+    }
+    if (diff !== 0 && !reason.trim()) {
+      showError(t("Enter a reason for the change.", "የለውጡን ምክንያት ያስገቡ።"));
+      return;
+    }
+    try {
+      onSubmit({ location, currentQty, targetQty, reason });
+    } catch (error) {
+      showError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  return (
+    <ModalShell title={t(`Set quantity: ${item.name}`, `ብዛት አስተካክል፡ ${item.name}`)} onClose={onClose}>
+      <div className="grid md:grid-cols-2 gap-3">
+        <Select
+          label={t("Location", "ቦታ")}
+          value={location}
+          onChange={(value) => {
+            const next = value as StockLocation;
+            setLocation(next);
+            const nextQty = balances
+              .filter((row) => row.itemId === item.id && row.location === next)
+              .reduce((sum, row) => sum + row.quantity, 0);
+            setTarget(String(nextQty));
+          }}
+          options={options.map((row) => ({ value: row, label: row }))}
+        />
+        <Input label={t(`Current quantity (${item.baseUnit})`, `አሁን ያለ ብዛት (${item.baseUnit})`)} value={String(currentQty)} onChange={() => undefined} disabled />
+        <Input label={t(`New quantity (${item.baseUnit})`, `አዲስ ብዛት (${item.baseUnit})`)} type="number" value={target} onChange={setTarget} />
+        <div className="flex items-end pb-2 text-sm">
+          {diff === 0 ? (
+            <span className="text-muted-foreground">{t("No change", "ለውጥ የለም")}</span>
+          ) : (
+            <span className={diff > 0 ? "text-teff font-medium" : "text-destructive font-medium"}>
+              {diff > 0 ? "+" : ""}
+              {diff} {item.baseUnit}
+            </span>
+          )}
+        </div>
+      </div>
+      <TextArea label={t("Reason (required)", "ምክንያት (የግድ)")} value={reason} onChange={setReason} />
+      <p className="mt-2 text-xs text-muted-foreground">
+        {t(
+          "Posted straight to the stock ledger, without a purchase or approval. The ledger keeps who changed it, when, and why.",
+          "ያለ ግዢ ወይም ፈቃድ በቀጥታ ወደ ክምችት መዝገብ ይለጠፋል። መዝገቡ ማን፣ መቼ እና ለምን እንደቀየረ ይይዛል።",
+        )}
+      </p>
+      <div className="mt-5 flex justify-end gap-2">
+        <button onClick={onClose} className="h-10 px-4 rounded-lg border border-border bg-card text-sm">{t("Cancel", "ሰርዝ")}</button>
+        <button onClick={submit} className="h-10 px-4 rounded-lg bg-ember text-ember-foreground text-sm font-semibold">
+          {t("Save quantity", "ብዛት አስቀምጥ")}
         </button>
       </div>
     </ModalShell>

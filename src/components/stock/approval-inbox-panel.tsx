@@ -79,7 +79,7 @@ export function ApprovalInboxPanel({
                 <th className="text-left px-3 py-2">{t("Document", "ሰነድ")}</th>
                 <th className="text-left px-3 py-2">{t("Details", "ዝርዝር")}</th>
                 <th className="text-left px-3 py-2">{t("Status", "ሁኔታ")}</th>
-                <th className="text-right px-3 py-2">{t("Action", "እርምጃ")}</th>
+                <th className="sticky right-0 z-10 bg-surface-2 text-right px-3 py-2">{t("Action", "እርምጃ")}</th>
               </tr>
             </thead>
             <tbody>
@@ -104,7 +104,7 @@ export function ApprovalInboxPanel({
                     </div>
                   </td>
                   <td className="px-3 py-3 align-top">{task.status}</td>
-                  <td className="px-3 py-3 align-top text-right space-x-2">
+                  <td className="sticky right-0 z-10 bg-card whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)] px-3 py-3 align-top text-right space-x-2">
                     {task.canAct ? (
                       <button
                         type="button"

@@ -673,7 +673,7 @@ export function GoatRegistrationPanel({
                 <th className="text-right px-3 py-2">{t("Sales", "ሽያጭ")}</th>
                 <th className="text-right px-3 py-2">{t("Stock", "ክምችት")}</th>
                 <th className="text-left px-3 py-2">{t("Status", "ሁኔታ")}</th>
-                <th className="text-right px-3 py-2">{t("Actions", "እርምጃ")}</th>
+                <th className="sticky right-0 z-10 bg-surface-2 text-right px-3 py-2">{t("Actions", "እርምጃ")}</th>
               </tr>
             </thead>
             <tbody>
@@ -682,7 +682,7 @@ export function GoatRegistrationPanel({
                 return (
                 <tr
                   key={registration.id}
-                  className="border-t border-border hover:bg-surface-2/60 cursor-pointer"
+                  className="group border-t border-border hover:bg-surface-2/60 cursor-pointer"
                   onClick={() => setDetailRow(row)}
                 >
                   <td className="px-3 py-2">
@@ -715,7 +715,7 @@ export function GoatRegistrationPanel({
                           : t("Cancelled", "ተሰርዟል")}
                     </Chip>
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="sticky right-0 z-10 bg-card group-hover:bg-surface-2 whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)] px-3 py-2 text-right">
                     {editable ? (
                       <div className="flex items-center justify-end gap-2">
                         <button

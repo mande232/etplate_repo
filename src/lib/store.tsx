@@ -1,3 +1,4 @@
+import { safeSetItem } from "./safe-storage";
 import {
   useCallback,
   useContext,
@@ -1214,12 +1215,8 @@ function safeLocalStorageSet(key: string, value: string): boolean {
   } catch (error) {
     if (!isQuotaExceededError(error)) return false;
     evictBulkyLocalCaches();
-    try {
-      window.localStorage.setItem(key, value);
-      return true;
-    } catch {
-      return false;
-    }
+    // Still full: drop the largest server-refillable caches and retry.
+    return safeSetItem(key, value);
   }
 }
 
@@ -1284,7 +1281,22 @@ function loadStoredOrders(fallback: Order[] = []) {
   });
 }
 
-const LOCAL_ORDERS_CACHE_MAX = 180;
+// Only a start-up cache: the server sends the full recent window on every
+// load. 180 orders (~1.7 MB) plus uncapped payments and sales filled the
+// browser's ~5 MB storage and crashed settings/table saves.
+const LOCAL_ORDERS_CACHE_MAX = 80;
+const LOCAL_LEDGER_CACHE_DAYS = 3;
+const LOCAL_LEDGER_CACHE_MAX = 1500;
+
+/** Rows from the last few business days, newest first as the app keeps them. */
+function recentRowsForLocalCache<T>(rows: readonly T[], dayOf: (row: T) => string | undefined): T[] {
+  const cutoff = new Date(Date.now() - LOCAL_LEDGER_CACHE_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const kept = rows.filter((row) => {
+    const day = dayOf(row);
+    return !day || !/^\d{4}-\d{2}-\d{2}/.test(day) || day.slice(0, 10) >= cutoff;
+  });
+  return kept.length > LOCAL_LEDGER_CACHE_MAX ? kept.slice(0, LOCAL_LEDGER_CACHE_MAX) : kept;
+}
 
 function ordersForLocalCache(orders: readonly Order[]): Order[] {
   const open: Order[] = [];
@@ -1410,7 +1422,10 @@ function loadStoredPayments(fallback: Payment[] = []) {
 }
 
 function saveStoredPayments(items: readonly Payment[]) {
-  writeStoredRows(PAYMENTS_STORAGE_KEY, items);
+  writeStoredRows(
+    PAYMENTS_STORAGE_KEY,
+    recentRowsForLocalCache(items, (row) => row.reportDate ?? row.paymentReceivedAt),
+  );
 }
 
 function loadStoredSalesRecords(fallback: SalesRecord[] = []) {
@@ -1418,7 +1433,7 @@ function loadStoredSalesRecords(fallback: SalesRecord[] = []) {
 }
 
 function saveStoredSalesRecords(items: readonly SalesRecord[]) {
-  writeStoredRows(SALES_RECORDS_STORAGE_KEY, items);
+  writeStoredRows(SALES_RECORDS_STORAGE_KEY, recentRowsForLocalCache(items, (row) => row.date));
 }
 
 function loadStoredExpenseRecords(fallback: ExpenseRecord[] = []) {

@@ -1,3 +1,4 @@
+import { safeSetItem } from "./safe-storage";
 import type { MenuItem, Table } from "./demo-data";
 import {
   updateBackendGuestOrderStatus,
@@ -75,7 +76,7 @@ function readArray<T>(key: string, fallback: T[]) {
 
 function writeArray<T>(key: string, rows: T[]) {
   if (typeof window === "undefined") return;
-  localStorage.setItem(key, JSON.stringify(rows));
+  safeSetItem(key, JSON.stringify(rows));
 }
 
 function updateArray<T>(key: string, update: Updater<T>, fallback: T[]) {

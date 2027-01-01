@@ -233,7 +233,7 @@ export function CoffeeHouseOpsPanel({
                 <th className="text-right px-3 py-2">{t("Posted DC", "የተለጠፈ")}</th>
                 <th className="text-right px-3 py-2">{t("Variance", "ልዩነት")}</th>
                 <th className="text-right px-3 py-2">{t("Cups left", "ቀሪ ኩባያ")}</th>
-                <th className="text-right px-3 py-2">{t("Check", "አስላ")}</th>
+                <th className="sticky right-0 z-10 bg-surface-2 text-right px-3 py-2">{t("Check", "አስላ")}</th>
               </tr>
             </thead>
             <tbody>
@@ -261,7 +261,7 @@ export function CoffeeHouseOpsPanel({
                       {qty(row.varianceSuggestedVsPosted)}
                     </td>
                     <td className="px-3 py-2 text-right font-mono">{qty(row.cupsPossible)}</td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="sticky right-0 z-10 bg-card whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)] px-3 py-2 text-right">
                       <button
                         type="button"
                         onClick={() => openCalculator(row.itemId as CoffeeHouseRawSkuId)}

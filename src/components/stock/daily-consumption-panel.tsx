@@ -464,18 +464,18 @@ export function DailyConsumptionPanel({
                 <th className="text-right px-3 py-2">{t("Items", "እቃዎች")}</th>
                 <th className="text-right px-3 py-2">{t("Qty", "ብዛት")}</th>
                 <th className="text-left px-3 py-2">{t("Posted by", "ለጣፈ")}</th>
-                <th className="text-right px-3 py-2">{t("Actions", "እርምጃ")}</th>
+                <th className="sticky right-0 z-10 bg-surface-2 text-right px-3 py-2">{t("Actions", "እርምጃ")}</th>
               </tr>
             </thead>
             <tbody>
               {postedHistory.map((doc) => (
-                <tr key={doc.id} className="border-t border-border hover:bg-surface-2/60">
+                <tr key={doc.id} className="group border-t border-border hover:bg-surface-2/60">
                   <td className="px-3 py-2">{doc.consumptionDate}</td>
                   <td className="px-3 py-2 font-medium">{doc.consumptionNumber}</td>
                   <td className="px-3 py-2 text-right font-mono">{doc.lines.filter((line) => line.consumedQuantity > 0).length}</td>
                   <td className="px-3 py-2 text-right font-mono">{qty(doc.totalConsumedQuantity)}</td>
                   <td className="px-3 py-2">{doc.postedBy ?? doc.preparedBy}</td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="sticky right-0 z-10 bg-card group-hover:bg-surface-2 whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)] px-3 py-2 text-right">
                     <button type="button" onClick={() => setViewDoc(doc)} className="text-xs text-ember hover:underline">
                       {t("View", "አሳይ")}
                     </button>
